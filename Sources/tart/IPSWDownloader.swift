@@ -126,7 +126,12 @@ struct IPSWDownloader {
       guard let length, length > 0, offset <= length else {
         throw RuntimeError.Generic("IPSW response has no valid content length")
       }
-      let responseDigest = Self.expectedDigest(response) ?? headDigest
+      let advertisedDigest = Self.expectedDigest(response) ?? headDigest
+      if let recordedDigest = partial?.digest, let advertisedDigest, recordedDigest != advertisedDigest {
+        try discard(partialURL, metadataURL)
+        throw RuntimeError.Generic("IPSW response digest conflicts with the partial download")
+      }
+      let responseDigest = partial?.digest ?? advertisedDigest
 
       if offset == 0 {
         guard let validator = Self.validator(response) else {

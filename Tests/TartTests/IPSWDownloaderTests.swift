@@ -33,6 +33,56 @@ final class IPSWDownloaderTests: XCTestCase {
     XCTAssertEqual(transport.requests.last?.value(forHTTPHeaderField: "If-Range"), "\"v1\"")
   }
 
+  func testResumedDownloadRetainsRecordedDigest() async throws {
+    try await checkRecordedDigest(responseDigest: nil, corrupt: true)
+  }
+
+  func testResumedDownloadRejectsConflictingDigest() async throws {
+    let corruptBody = body.prefix(6) + Data("WRONG!".utf8)
+    try await checkRecordedDigest(responseDigest: Digest.hash(corruptBody), corrupt: true)
+  }
+
+  func testResumedDownloadAcceptsOmittedDigest() async throws {
+    try await checkRecordedDigest(responseDigest: nil, corrupt: false)
+  }
+
+  func testResumedDownloadAcceptsMatchingRecordedDigest() async throws {
+    try await checkRecordedDigest(responseDigest: Digest.hash(body), corrupt: false)
+  }
+
+  private func checkRecordedDigest(responseDigest: String?, corrupt: Bool) async throws {
+    let cacheURL = try temporaryCache()
+    defer { try? FileManager.default.removeItem(at: cacheURL) }
+    let transport = StubTransport(url: remoteURL)
+    transport.replies = [
+      head(etag: "\"v1\""),
+      get(etag: "\"v1\"", digest: Digest.hash(body),
+          chunks: [body.prefix(6)], error: URLError(.networkConnectionLost)),
+    ]
+    let downloader = IPSWDownloader(cacheURL: cacheURL, maxAttempts: 1, fetch: transport.fetch)
+    await expectInterrupted(downloader, cacheURL: cacheURL)
+
+    let suffix = corrupt ? Data("WRONG!".utf8) : Data(body.suffix(6))
+    transport.replies = [
+      head(etag: "\"v1\""),
+      get(status: 206, etag: "\"v1\"", length: 6, range: "bytes 6-11/12",
+          digest: responseDigest, chunks: [suffix]),
+    ]
+    do {
+      let result = try await downloader.download(remoteURL)
+      XCTAssertFalse(corrupt, "A resumed transfer must preserve its recorded SHA-256")
+      XCTAssertEqual(try Data(contentsOf: result), body)
+    } catch {
+      XCTAssertTrue(corrupt, "A matching digest should be accepted: \(error)")
+      XCTAssertTrue(String(describing: error).contains("digest"))
+    }
+    XCTAssertEqual(transport.requests.last?.value(forHTTPHeaderField: "Range"), "bytes=6-")
+    if corrupt {
+      XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: cacheURL.path)
+        .contains { $0.hasSuffix(".ipsw") })
+    }
+  }
+
   func testIgnoredRangeRestartsWithoutAppendingOldBytes() async throws {
     let cacheURL = try temporaryCache()
     defer { try? FileManager.default.removeItem(at: cacheURL) }
@@ -194,9 +244,10 @@ final class IPSWDownloaderTests: XCTestCase {
   }
 
   private func get(status: Int = 200, etag: String, length: Int = 12,
-                   range: String? = nil, chunks: [Data], error: Error? = nil) -> StubTransport.Reply {
+                   range: String? = nil, digest: String? = nil, chunks: [Data], error: Error? = nil) -> StubTransport.Reply {
     var headers = ["ETag": etag, "Content-Length": String(length)]
     if let range { headers["Content-Range"] = range }
+    if let digest { headers["x-amz-meta-digest-sha256"] = String(digest.dropFirst("sha256:".count)) }
     return .init(status: status, headers: headers, chunks: chunks, error: error)
   }
 }
