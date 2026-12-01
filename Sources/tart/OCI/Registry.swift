@@ -7,6 +7,7 @@ enum RegistryError: Error {
   case AuthFailed(why: String, details: String = "")
   case MalformedHeader(why: String)
   case ManifestDigestMismatch(expected: String, actual: String)
+  case BlobDigestMismatch(expected: String, actual: String)
 }
 
 enum HTTPMethod: String {
@@ -332,10 +333,25 @@ class Registry {
                                                    details: body)
     }
 
+    // A blob requested by digest must hash to that digest. We can only verify
+    // it when we receive the blob from the very beginning: resumed (ranged)
+    // downloads carry just a tail of the blob.
+    let pulledDigest = (rangeStart == 0 && digest.starts(with: "sha256:")) ? Digest() : nil
+
     for try await part in channel {
       try Task.checkCancellation()
 
+      pulledDigest?.update(part)
+
       try await handler(part)
+    }
+
+    if let pulledDigest {
+      let actualDigest = pulledDigest.finalize()
+
+      if actualDigest != digest {
+        throw RegistryError.BlobDigestMismatch(expected: digest, actual: actualDigest)
+      }
     }
   }
 
