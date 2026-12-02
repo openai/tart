@@ -20,7 +20,8 @@ It is built entirely on `tart exec`: a small helper runs inside the VM through t
 
 ## Requirements
 
-* A macOS VM with the Tart Guest Agent running in the user session (`--run-agent`). The
+* A host Mac running macOS 14 (Sonoma) or newer, which `tart exec` requires.
+* A macOS 14 or newer VM with the Tart Guest Agent running in the user session (`--run-agent`). The
   [Cirrus Labs macOS images](https://github.com/cirruslabs/macos-image-templates) include it.
 * Accessibility and Screen Recording permission for the guest agent in the VM. They were already granted on the
   `macos-golden-gate-base` image used for testing; otherwise, grant them once and save the VM with `tart clone`.
