@@ -161,6 +161,19 @@ final class SoftnetControlFDTests: XCTestCase {
     )
   }
 
+  func testNetMtuIsParsedAndValidated() throws {
+    let temporaryHome = try createTemporaryTartHome()
+    defer { try? FileManager.default.removeItem(at: temporaryHome) }
+    let previousHome = ProcessInfo.processInfo.environment["TART_HOME"]
+    setenv("TART_HOME", temporaryHome.path, 1)
+    defer { restoreEnvironment("TART_HOME", value: previousHome) }
+
+    let command = try Run.parse(["vm", "--net-mtu", "9000"])
+
+    XCTAssertEqual(command.netMtu, 9000)
+    XCTAssertThrowsError(try Run.parse(["vm", "--net-mtu", "1499"]))
+  }
+
   private func createTemporaryTartHome() throws -> URL {
     let temporaryHome = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
     let vm = temporaryHome.appendingPathComponent("vms/vm")
