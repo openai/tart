@@ -26,6 +26,8 @@ final class CommandBehaviorTests: XCTestCase {
           ))
           if diskFormat == .asif {
             XCTAssertThrowsError(try vmDir.diskSizeBytes())
+          } else {
+            XCTAssertEqual(try vmDir.diskSizeBytes(), 4096)
           }
         }
       }
@@ -147,6 +149,46 @@ final class CommandBehaviorTests: XCTestCase {
       XCTAssertThrowsError(try vmDir.resizeDisk(2)) { error in
         XCTAssertEqual("\(error)", "Failed to resize ASIF disk image: Resource temporarily unavailable\n")
       }
+    }
+  }
+
+  func testASIFDiskSizeCacheTracksDiskModificationTime() throws {
+    try withTemporaryTartHome {
+      let markerURL = try temporaryDirectory().appendingPathComponent("diskutil-called")
+      let previousPath = try installUnavailableDiskutil(beforeFailure: """
+      if [ "$2" = info ]; then
+        /usr/bin/touch "\(markerURL.path)"
+        echo '<plist version="1.0"><dict><key>Size</key><integer>4096</integer></dict></plist>'
+        exit 0
+      fi
+      """)
+      defer { restoreEnvironment("PATH", to: previousPath) }
+
+      let vmDir = try makeStandaloneVM(named: "cached-asif", diskContents: "disk")
+      var vmConfig = try VMConfig(fromURL: vmDir.configURL)
+      vmConfig.diskFormat = .asif
+      try vmConfig.save(toURL: vmDir.configURL)
+
+      let modificationDate = Date(timeIntervalSince1970: 1_700_000_000)
+      try FileManager.default.setAttributes(
+        [.modificationDate: modificationDate],
+        ofItemAtPath: vmDir.diskURL.path
+      )
+
+      XCTAssertEqual(try VMDirectory(baseURL: vmDir.baseURL).diskSizeBytes(), 4096)
+      XCTAssertTrue(FileManager.default.fileExists(atPath: markerURL.path))
+
+      try FileManager.default.removeItem(at: markerURL)
+      XCTAssertEqual(try VMDirectory(baseURL: vmDir.baseURL).diskSizeBytes(), 4096)
+      XCTAssertFalse(FileManager.default.fileExists(atPath: markerURL.path))
+
+      try Data("changed disk".utf8).write(to: vmDir.diskURL)
+      try FileManager.default.setAttributes(
+        [.modificationDate: modificationDate.addingTimeInterval(1)],
+        ofItemAtPath: vmDir.diskURL.path
+      )
+      XCTAssertEqual(try VMDirectory(baseURL: vmDir.baseURL).diskSizeBytes(), 4096)
+      XCTAssertTrue(FileManager.default.fileExists(atPath: markerURL.path))
     }
   }
 
