@@ -4,6 +4,10 @@ import Virtualization
 import XCTest
 @testable import tart
 
+#if canImport(DiskImageKit)
+  import DiskImageKit
+#endif
+
 final class CommandBehaviorTests: XCTestCase {
   func testListSurvivesUnavailableDiskCapacity() async throws {
     try await withTemporaryTartHome {
@@ -288,6 +292,36 @@ final class CommandBehaviorTests: XCTestCase {
     }
   }
 
+  #if canImport(DiskImageKit) && arch(arm64)
+    @available(macOS 27.0, *)
+    func testStackedCloneAcceptsLocalVMSourceWithoutRegistryAccess() async throws {
+      if #unavailable(macOS 27.0) {
+        throw XCTSkip("DiskImageKit tests require macOS 27 or newer")
+      }
+
+      try await withTemporaryTartHome {
+        let source = try makeMacOSStandaloneVM(named: "local-base")
+        XCTAssertThrowsError(try RemoteName("local-base"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.manifestURL.path))
+
+        let command = try Clone.parseAsRoot(["--stacked", "local-base", "stacked-child"]) as! Clone
+        try await command.run()
+
+        let child = try VMStorageLocal().open("stacked-child")
+        XCTAssertTrue(child.isStackedVM)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: child.diskURL.path))
+
+        let manifest = try OCIManifest(fromJSON: Data(contentsOf: child.manifestURL))
+        XCTAssertEqual(manifest.diskBlockSize(), 512)
+        XCTAssertEqual(manifest.diskBlockCount(), 8)
+        guard case .flat(let base) = try manifest.tartDiskRepresentation() else {
+          return XCTFail("expected a synthetic flat manifest")
+        }
+        XCTAssertEqual(base.contentDigest, try Digest.hash(source.diskURL))
+      }
+    }
+  #endif
+
   func testImportRejectsExistingDestinationUnlessOverwriteIsRequested() async throws {
     try await withTemporaryTartHome {
       let source = try makeStandaloneVM(named: "source", diskContents: "source")
@@ -570,6 +604,26 @@ final class CommandBehaviorTests: XCTestCase {
     XCTAssertTrue(FileManager.default.createFile(atPath: vmDir.diskURL.path, contents: Data(diskContents.utf8)))
     return vmDir
   }
+
+  #if canImport(DiskImageKit) && arch(arm64)
+    private static let macOSHardwareModel =
+      "YnBsaXN0MDDTAQIDBAQFXxAZRGF0YVJlcHJlc2VudGF0aW9uVmVyc2lvbl8QD1BsYXRmb3JtVmVyc2lvbl8QEk1pbmltdW1TdXBwb3J0ZWRPUxACowYHBxANEAAIDys9UlRYWgAAAAAAAAEBAAAAAAAAAAgAAAAAAAAAAAAAAAAAAABc"
+
+    @available(macOS 27.0, *)
+    private func makeMacOSStandaloneVM(named name: String) throws -> VMDirectory {
+      let vmDir = try VMStorageLocal().create(name)
+      var configJSON = try XCTUnwrap(
+        JSONSerialization.jsonObject(with: try config().toJSON()) as? [String: Any]
+      )
+      configJSON["os"] = "darwin"
+      configJSON["ecid"] = VZMacMachineIdentifier().dataRepresentation.base64EncodedString()
+      configJSON["hardwareModel"] = Self.macOSHardwareModel
+      try JSONSerialization.data(withJSONObject: configJSON).write(to: vmDir.configURL)
+      XCTAssertTrue(FileManager.default.createFile(atPath: vmDir.nvramURL.path, contents: Data()))
+      _ = try DiskImage(creating: .raw(url: vmDir.diskURL, blockCount: 8))
+      return vmDir
+    }
+  #endif
 
   private func temporaryEntries() throws -> [URL] {
     try FileManager.default.contentsOfDirectory(

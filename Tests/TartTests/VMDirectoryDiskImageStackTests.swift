@@ -50,6 +50,35 @@ import XCTest
       XCTAssertTrue(FileManager.default.fileExists(atPath: destination.overlayURL.path))
     }
 
+    func testCloneAsStackedBaseSynthesizesManifestForLocalSource() throws {
+      let contentStore = try temporaryContentStore()
+      let source = try flatSource(includeManifest: false)
+      let destination = try temporaryVMDirectory()
+
+      XCTAssertFalse(FileManager.default.fileExists(atPath: source.manifestURL.path))
+      try source.cloneAsStackedBase(to: destination, generateMAC: false, contentStore: contentStore)
+
+      let contentDigest = try Digest.hash(source.diskURL)
+      let diskFileSize = try FileManager.default.attributesOfItem(atPath: source.diskURL.path)[.size] as! Int64
+      let manifest = try OCIManifest(fromJSON: Data(contentsOf: destination.manifestURL))
+      XCTAssertEqual(manifest.layers.map(\.mediaType), [configMediaType, diskV2MediaType, nvramMediaType])
+      XCTAssertEqual(manifest.layers[1].digest, contentDigest)
+      XCTAssertEqual(manifest.layers[1].size, Int(diskFileSize))
+      XCTAssertEqual(manifest.layers[1].uncompressedSize(), UInt64(diskFileSize))
+      XCTAssertEqual(manifest.layers[1].diskFileContentDigest(), contentDigest)
+      XCTAssertEqual(manifest.diskBlockSize(), 512)
+      XCTAssertEqual(manifest.diskBlockCount(), 8)
+
+      guard case .flat(let base) = try manifest.tartDiskRepresentation() else {
+        return XCTFail("expected a synthetic flat manifest")
+      }
+      XCTAssertEqual(base.contentDigest, contentDigest)
+      XCTAssertEqual(
+        try destination.diskImageStack(contentStore: contentStore).baseURL,
+        try contentStore.contentURL(for: contentDigest)
+      )
+    }
+
     func testCloneAsStackedBaseSupportsASIFDisk() throws {
       let contentStore = try temporaryContentStore()
       let source = try flatSource(diskFormat: .asif)
@@ -278,7 +307,10 @@ import XCTest
       _ = try stack.makeAttachment()
     }
 
-    private func flatSource(diskFormat: DiskImageFormat = .raw) throws -> VMDirectory {
+    private func flatSource(
+      diskFormat: DiskImageFormat = .raw,
+      includeManifest: Bool = true
+    ) throws -> VMDirectory {
       let vmDir = try temporaryVMDirectory()
       let config = VMConfig(
         platform: Linux(),
@@ -310,7 +342,9 @@ import XCTest
           OCIManifestLayer(mediaType: nvramMediaType, size: 1, digest: "sha256:nvram"),
         ]
       )
-      try manifest.toJSON().write(to: vmDir.manifestURL)
+      if includeManifest {
+        try manifest.toJSON().write(to: vmDir.manifestURL)
+      }
 
       return vmDir
     }

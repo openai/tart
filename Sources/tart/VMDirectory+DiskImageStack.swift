@@ -71,51 +71,80 @@ extension VMDirectory {
   func cloneAsStackedBase(
     to destination: VMDirectory,
     generateMAC: Bool,
+    isLocal: Bool = false,
     contentStore providedStore: ContentStore? = nil
   ) throws {
     let config = try VMConfig(fromURL: configURL)
-    let blockLayout = try DiskImageStack.baseBlockLayout(at: diskURL, expectedFormat: config.diskFormat)
-    let contentDigest = try Digest.hash(diskURL)
     let contentStore = try providedStore ?? ContentStore()
-
-    var manifest = try OCIManifest(fromJSON: Data(contentsOf: manifestURL))
-    guard case .flat = try manifest.tartDiskRepresentation() else {
-      throw RuntimeError.VMConfigurationError("--stacked cannot use an image that already has a stacked disk")
-    }
-
-    guard let firstDiskIndex = manifest.layers.firstIndex(where: { $0.mediaType == diskV2MediaType }) else {
-      throw OCIManifestValidationError.invalidLayout("manifest must contain at least one disk chunk")
-    }
-
-    var baseAnnotations = manifest.layers[firstDiskIndex].annotations ?? [:]
-    baseAnnotations[diskFileContentDigestAnnotation] = contentDigest
-    manifest.layers[firstDiskIndex].annotations = baseAnnotations
-    let diskSize = blockLayout.blockSize.multipliedReportingOverflow(by: blockLayout.blockCount)
-    guard !diskSize.overflow else {
-      throw DiskImageStackError.invalidBlockLayout("stacked disk block layout overflows UInt64")
-    }
-    var annotations = manifest.annotations ?? [:]
-    annotations[diskBlockSizeAnnotation] = String(blockLayout.blockSize)
-    annotations[uncompressedDiskSizeAnnotation] = String(diskSize.partialValue)
-    manifest.annotations = annotations
 
     try FileManager.default.copyItem(at: configURL, to: destination.configURL)
     try FileManager.default.copyItem(at: nvramURL, to: destination.nvramURL)
-    try contentStore.withPruneLock {
-      try manifest.toJSON().write(to: destination.manifestURL)
-    }
 
-    // Publish the temporary VM's manifest before installing the shared base.
-    // Reference-aware pruning includes in-progress manifests, so the content
-    // cannot be collected in the window before this VM is moved into place.
-    if try contentStore.contentURLIfPresent(for: contentDigest) == nil {
-      let temporaryURL = try contentStore.temporaryContentURL(for: contentDigest)
-      do {
-        try FileManager.default.copyItem(at: diskURL, to: temporaryURL)
-        _ = try contentStore.install(temporaryURL, contentDigest: contentDigest)
-      } catch {
-        try? FileManager.default.removeItem(at: temporaryURL)
-        throw error
+    try contentStore.withPruneLock {
+      // Reading config.json can release an fcntl lock held through another
+      // descriptor, so acquire the lock only after copying the config.
+      let sourceLock = try lock()
+      guard try sourceLock.trylock() else {
+        throw RuntimeError.VMConfigurationError(
+          "VM \"\(name)\" must be stopped or suspended before cloning"
+        )
+      }
+      defer { try? sourceLock.unlock() }
+
+      let blockLayout = try DiskImageStack.baseBlockLayout(at: diskURL, expectedFormat: config.diskFormat)
+      let contentDigest = try Digest.hash(diskURL)
+
+      var manifest: OCIManifest
+      if !isLocal, FileManager.default.fileExists(atPath: manifestURL.path) {
+        manifest = try OCIManifest(fromJSON: Data(contentsOf: manifestURL))
+      } else {
+        manifest = try syntheticFlatManifest(diskURL: diskURL, contentDigest: contentDigest)
+      }
+
+      guard case .flat = try manifest.tartDiskRepresentation() else {
+        throw RuntimeError.VMConfigurationError("--stacked cannot use an image that already has a stacked disk")
+      }
+
+      guard let firstDiskIndex = manifest.layers.firstIndex(where: { $0.mediaType == diskV2MediaType }) else {
+        throw OCIManifestValidationError.invalidLayout("manifest must contain at least one disk chunk")
+      }
+
+      var baseAnnotations = manifest.layers[firstDiskIndex].annotations ?? [:]
+      baseAnnotations[diskFileContentDigestAnnotation] = contentDigest
+      manifest.layers[firstDiskIndex].annotations = baseAnnotations
+      let diskSize = blockLayout.blockSize.multipliedReportingOverflow(by: blockLayout.blockCount)
+      guard !diskSize.overflow else {
+        throw DiskImageStackError.invalidBlockLayout("stacked disk block layout overflows UInt64")
+      }
+      var annotations = manifest.annotations ?? [:]
+      annotations[diskBlockSizeAnnotation] = String(blockLayout.blockSize)
+      annotations[uncompressedDiskSizeAnnotation] = String(diskSize.partialValue)
+      manifest.annotations = annotations
+
+      var stagedContentURL: URL?
+      if try contentStore.contentURLIfPresent(for: contentDigest) == nil {
+        let temporaryURL = try contentStore.temporaryContentURL(for: contentDigest)
+        do {
+          try FileManager.default.copyItem(at: diskURL, to: temporaryURL)
+          stagedContentURL = temporaryURL
+        } catch {
+          try? FileManager.default.removeItem(at: temporaryURL)
+          throw error
+        }
+      }
+      defer {
+        if let stagedContentURL {
+          try? FileManager.default.removeItem(at: stagedContentURL)
+        }
+      }
+
+      try manifest.toJSON().write(to: destination.manifestURL)
+
+      // Publish the temporary VM's manifest before installing the shared base.
+      // Reference-aware pruning includes in-progress manifests, so the content
+      // cannot be collected in the window before this VM is moved into place.
+      if let stagedContentURL {
+        _ = try contentStore.install(stagedContentURL, contentDigest: contentDigest)
       }
     }
 
@@ -124,6 +153,31 @@ extension VMDirectory {
     if generateMAC {
       try destination.regenerateMACAddress()
     }
+  }
+
+  private func syntheticFlatManifest(diskURL: URL, contentDigest: String) throws -> OCIManifest {
+    let diskFileSize = try FileManager.default.attributesOfItem(atPath: diskURL.path)[.size] as! Int64
+    guard diskFileSize > 0 else {
+      throw RuntimeError.VMConfigurationError("base disk is empty")
+    }
+    guard let descriptorSize = Int(exactly: diskFileSize) else {
+      throw RuntimeError.VMConfigurationError("base disk is too large to describe")
+    }
+
+    return OCIManifest(
+      config: OCIManifestConfig(size: 1, digest: "sha256:oci-config"),
+      layers: [
+        OCIManifestLayer(mediaType: configMediaType, size: 1, digest: "sha256:config"),
+        OCIManifestLayer(
+          mediaType: diskV2MediaType,
+          size: descriptorSize,
+          digest: contentDigest,
+          uncompressedSize: UInt64(diskFileSize),
+          uncompressedContentDigest: contentDigest
+        ),
+        OCIManifestLayer(mediaType: nvramMediaType, size: 1, digest: "sha256:nvram"),
+      ]
+    )
   }
 
   private func diskImageURL(for group: TartDiskFileGroup, contentStore: ContentStore) throws -> URL {

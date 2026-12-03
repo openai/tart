@@ -234,11 +234,17 @@ TART_NO_AUTO_PRUNE= tart pull ...
 ## Stacked disk images
 
 On macOS 27 or newer, `tart clone --stacked` can create a VM from a remote,
-standalone macOS OCI image whose writes are stored in a private ASIF overlay while
-its source disk remains a shared read-only base:
+standalone macOS OCI image or a local standalone macOS VM whose writes are stored
+in a private ASIF overlay while its source disk remains a shared read-only base:
 
 ```shell
 tart clone --stacked ghcr.io/cirruslabs/macos-tahoe-base:latest macos-build
+```
+
+Local bases do not need to be pushed to a registry first:
+
+```shell
+tart clone --stacked local-macos-base macos-build
 ```
 
 Running and pushing `macos-build` preserves that disk relationship. Pulling
