@@ -20,7 +20,7 @@ class DockerConfigCredentialsProvider: CredentialsProvider {
     return nil
   }
 
-  private func executeHelper(binaryName: String, host: String) throws -> (String, String)? {
+  func executeHelper(binaryName: String, host: String) throws -> (String, String)? {
     guard let executableURL = resolveBinaryPath(binaryName) else {
       throw CredentialsProviderError.Failed(message: "\(binaryName) not found in PATH")
     }
@@ -33,7 +33,6 @@ class DockerConfigCredentialsProvider: CredentialsProvider {
     let inPipe = Pipe()
 
     process.standardOutput = outPipe
-    process.standardError = outPipe
     process.standardInput = inPipe
 
     process.launch()
@@ -50,6 +49,15 @@ class DockerConfigCredentialsProvider: CredentialsProvider {
     process.waitUntilExit()
 
     if !(process.terminationReason == .exit && process.terminationStatus == 0) {
+      // Credential helpers report a missing entry with this message[1],
+      // which means there are no credentials rather than a failure
+      //
+      // [1]: https://github.com/docker/docker-credential-helpers/blob/master/credentials/error.go
+      if let outputData = outputData,
+         String(decoding: outputData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "credentials not found in native keychain" {
+        return nil
+      }
+
       if let outputData = outputData {
         print(String(decoding: outputData, as: UTF8.self))
       }
