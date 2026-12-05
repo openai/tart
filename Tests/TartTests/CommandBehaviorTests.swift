@@ -438,6 +438,37 @@ final class CommandBehaviorTests: XCTestCase {
     }
   }
 
+  func testSetDisplayPixelDensityRejectsLinuxVMBeforeSavingConfig() async throws {
+    try await withTemporaryTartHome {
+      let vmDir = try makeStandaloneVM(named: "display-ppi", diskContents: "disk")
+
+      let command = try Set.parseAsRoot(["display-ppi", "--cpu", "4", "--display", "2880x1800px@144"]) as! Set
+
+      do {
+        try await command.run()
+        XCTFail("expected a Linux VM to reject @PPI")
+      } catch let error as ValidationError {
+        XCTAssertEqual(error.message, "--display with @PPI requires a macOS VM and a resolution in pixels, for example 2880x1800px@144")
+      }
+
+      let unchangedConfig = try VMConfig(fromURL: vmDir.configURL)
+      XCTAssertEqual(unchangedConfig.cpuCount, config().cpuCount)
+      XCTAssertEqual(unchangedConfig.display, VMDisplayConfig())
+    }
+  }
+
+  func testSetDisplayWithoutPixelDensityResetsIt() async throws {
+    try await withTemporaryTartHome {
+      let vmDir = try makeStandaloneVM(named: "display-ppi", diskContents: "disk")
+      var vmConfig = try VMConfig(fromURL: vmDir.configURL)
+      vmConfig.display = VMDisplayConfig(width: 2880, height: 1800, unit: .pixel, pixelsPerInch: 144)
+      try vmConfig.save(toURL: vmDir.configURL)
+
+      try await (try Set.parseAsRoot(["display-ppi", "--display", "1920x1200px"]) as! Set).run()
+      XCTAssertNil(try VMConfig(fromURL: vmDir.configURL).display.pixelsPerInch)
+    }
+  }
+
   func testRemoteAdditionalDiskRetainsTemporaryBackingFileLock() throws {
     try withTemporaryTartHome {
       let storage = try VMStorageOCI()

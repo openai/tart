@@ -17,6 +17,16 @@ final class VMConfigTests: XCTestCase {
     // Explicit units (pixels)
     vmDisplayConfig = VMDisplayConfig.init(argument: "1234x5678px")
     XCTAssertEqual(VMDisplayConfig(width: 1234, height: 5678, unit: .pixel), vmDisplayConfig)
+
+    // Explicit units (pixels) and pixel density
+    vmDisplayConfig = VMDisplayConfig.init(argument: "2880x1800px@144")
+    XCTAssertEqual(VMDisplayConfig(width: 2880, height: 1800, unit: .pixel, pixelsPerInch: 144), vmDisplayConfig)
+    XCTAssertEqual(vmDisplayConfig?.description, "2880x1800px@144")
+
+    // Invalid pixel density
+    for argument in ["2880x1800px@", "2880x1800px@0", "2880x1800px@abc", "2880x1800px@@144", "oopsx1800px@144", "2880x1800x999px@144"] {
+      XCTAssertNil(VMDisplayConfig(argument: argument), argument)
+    }
   }
 
   func testLinuxMachineIdentifierSerialization() throws {

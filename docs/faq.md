@@ -319,3 +319,13 @@ diskutil apfs resizeContainer disk0s2 0
 ```
 
 Now, you can shut down and `tart run` as you'd normally do.
+
+## HiDPI (Retina) display on a host without a Retina screen
+
+A macOS VM display in points takes its pixel density from the host's main screen, so on a host with a non-Retina screen the guest offers no HiDPI modes. To offer them on any host, set the display in pixels with a density of at least 144 pixels per inch:
+
+```shell
+tart set my-vm --display 2880x1800px@144
+```
+
+A guest that has already saved a display mode may keep it until you change the mode in the guest. In a VM window, display refit resizes the display and ignores the density, so use `--no-display-refit` or `tart run --no-graphics`.
