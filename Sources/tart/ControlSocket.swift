@@ -24,8 +24,16 @@ class ControlSocket {
     self.eventLoopGroup = eventLoopGroup
 
     // Remove control socket file from previous "tart run" invocations,
-    // if any, otherwise we may get the "address already in use" error
-    try? FileManager.default.removeItem(at: controlSocketURL)
+    // if any, otherwise we may get the "address already in use" error.
+    //
+    // Resolve the absolute path explicitly because controlSocketURL is
+    // relative to the VM's base directory.
+    let controlSocketPath = controlSocketURL.absoluteURL.path(percentEncoded: false)
+    if unlink(controlSocketPath) != 0 && errno != ENOENT {
+      let error = Errno(rawValue: errno)
+      try? await eventLoopGroup.shutdownGracefully()
+      throw error
+    }
 
     // Change the current working directory to a VM's base directory
     // to work around Unix domain socket 104 byte limitation [1]
