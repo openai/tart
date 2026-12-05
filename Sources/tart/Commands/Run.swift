@@ -261,6 +261,13 @@ struct Run: AsyncParsableCommand {
   """, valueName: "comma-separated port specifications"))
   var netSoftnetExpose: String?
 
+  @Option(help: ArgumentHelp("Set the guest network card MTU (e.g. --net-mtu=9000)", discussion: """
+  Supported with the default shared network, --net-softnet and --net-host.
+  Shared and host-only networking require macOS 26 (Tahoe) or newer.
+  Cannot be used with --net-bridged or --net-fd.
+  """, valueName: "mtu"))
+  var netMtu: UInt32?
+
   @Flag(help: ArgumentHelp("Restrict network access to the host-only network"))
   var netHost: Bool = false
 
@@ -349,6 +356,16 @@ struct Run: AsyncParsableCommand {
 
     if netFlags > 1 {
       throw ValidationError("--net-bridged, --net-softnet, --net-host and --net-fd are mutually exclusive")
+    }
+
+    if let netMtu = netMtu {
+      if netMtu < 1500 || netMtu > 65535 {
+        throw ValidationError("--net-mtu must be between 1500 and 65535")
+      }
+
+      if netBridged.count > 0 || netFd != nil {
+        throw ValidationError("--net-mtu cannot be used with --net-bridged or --net-fd")
+      }
     }
 
     if graphics && noGraphics {
@@ -505,7 +522,7 @@ struct Run: AsyncParsableCommand {
 
     vm = try VM(
       vmDir: vmDir,
-      network: userSpecifiedNetwork(vmDir: vmDir) ?? NetworkShared(),
+      network: configuredNetwork(vmDir: vmDir),
       additionalStorageDevices: additionalDisks.map(\.configuration),
       directorySharingDevices: directoryShares(retaining: &directoryShareLocks) + rosettaDirectoryShare(),
       serialPorts: serialPorts,
@@ -722,6 +739,18 @@ struct Run: AsyncParsableCommand {
     isatty(STDOUT_FILENO) == 1
   }
 
+  func configuredNetwork(vmDir: VMDirectory) throws -> Network {
+    if let network = try userSpecifiedNetwork(vmDir: vmDir) {
+      return network
+    }
+
+    if let netMtu = netMtu {
+      return try NetworkShared(mtu: netMtu)
+    }
+
+    return NetworkShared()
+  }
+
   func userSpecifiedNetwork(vmDir: VMDirectory) throws -> Network? {
     var softnetExtraArguments: [String] = []
 
@@ -740,7 +769,7 @@ struct Run: AsyncParsableCommand {
     if netSoftnet {
       let config = try VMConfig.init(fromURL: vmDir.configURL)
 
-      return try Softnet(vmMACAddress: config.macAddress.string, extraArguments: softnetExtraArguments, controlFD: netSoftnetControlFd)
+      return try Softnet(vmMACAddress: config.macAddress.string, extraArguments: softnetExtraArguments, controlFD: netSoftnetControlFd, mtu: netMtu)
     }
 
     if netHost {
@@ -748,7 +777,7 @@ struct Run: AsyncParsableCommand {
         throw ValidationError("--net-host requires macOS 26 (Tahoe) or newer")
       }
 
-      return try NetworkHost()
+      return try NetworkHost(mtu: netMtu)
     }
 
     if netBridged.count > 0 {
