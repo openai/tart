@@ -53,4 +53,33 @@ final class DockerConfigTests: XCTestCase {
     XCTAssertEqual(credentials.0, "user")
     XCTAssertEqual(credentials.1, "secret")
   }
+
+  func testHelperWithoutCredentialsReturnsNil() throws {
+    let helperDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: helperDir, withIntermediateDirectories: true)
+    addTeardownBlock {
+      try? FileManager.default.removeItem(at: helperDir)
+    }
+
+    let helperURL = helperDir.appendingPathComponent("docker-credential-test")
+    try """
+    #!/bin/sh
+    read host
+    echo "credentials not found in native keychain"
+    exit 1
+    """.write(to: helperURL, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helperURL.path)
+
+    let previousPath = ProcessInfo.processInfo.environment["PATH"]
+    setenv("PATH", "\(helperDir.path):\(previousPath ?? "")", 1)
+    defer {
+      if let previousPath {
+        setenv("PATH", previousPath, 1)
+      } else {
+        unsetenv("PATH")
+      }
+    }
+
+    XCTAssertNil(try DockerConfigCredentialsProvider().executeHelper(binaryName: "docker-credential-test", host: "example.com"))
+  }
 }
