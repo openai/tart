@@ -269,10 +269,17 @@ If the specified image is not already present, this invocation calls the `tart p
 ### Creating a Stacked Disk
 
 On macOS 27 or newer, use `--stacked` to create a VM that keeps a remote standalone
-macOS OCI image as an immutable base and stores only its own writes separately:
+macOS OCI image or a local standalone macOS VM as an immutable base and stores only
+its own writes separately:
 
 ```bash
 tart clone --stacked ghcr.io/cirruslabs/macos-tahoe-base my-local-vm-name
+```
+
+The source can also be a local VM without pushing it to a registry:
+
+```bash
+tart clone --stacked local-macos-base my-local-vm-name
 ```
 
 Pushing this VM preserves the disk relationship. Pulling another image from the
