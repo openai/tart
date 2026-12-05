@@ -37,10 +37,19 @@ struct UnsupportedHostOSError: Error, CustomStringConvertible {
       guard let data = Data.init(base64Encoded: encodedHardwareModel) else {
         throw DecodingError.dataCorruptedError(forKey: .hardwareModel, in: container, debugDescription: "")
       }
-      guard let hardwareModel = VZMacHardwareModel.init(dataRepresentation: data) else {
+      guard let hardwareModel = VZMacHardwareModel(dataRepresentation: data) else {
         throw UnsupportedHostOSError()
       }
+
       self.hardwareModel = hardwareModel
+    }
+
+    static func validateHardwareModel(_ hardwareModel: VZMacHardwareModel) throws {
+      guard hardwareModel.isSupported else {
+        // At the moment support of M1 chip is not yet dropped in any macOS version
+        // This mean that host software is not supporting this hardware model and should be updated
+        throw UnsupportedHostOSError()
+      }
     }
 
     func encode(to encoder: Encoder) throws {
@@ -68,11 +77,7 @@ struct UnsupportedHostOSError: Error, CustomStringConvertible {
       result.machineIdentifier = ecid
       result.auxiliaryStorage = VZMacAuxiliaryStorage(url: nvramURL)
 
-      if !hardwareModel.isSupported {
-        // At the moment support of M1 chip is not yet dropped in any macOS version
-        // This mean that host software is not supporting this hardware model and should be updated
-        throw UnsupportedHostOSError()
-      }
+      try Self.validateHardwareModel(hardwareModel)
 
       result.hardwareModel = hardwareModel
 

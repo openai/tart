@@ -412,6 +412,8 @@ class VMStorageOCI: PrunableStorage {
       return
     }
 
+    try await checkHostCompatibility(manifest: manifest, registry: registry)
+
     // Ensure that host directory for given RemoteName exists in OCI storage
     let hostDirectoryURL = hostDirectoryURL(digestName)
     try FileManager.default.createDirectory(at: hostDirectoryURL, withIntermediateDirectories: true)
@@ -541,6 +543,38 @@ class VMStorageOCI: PrunableStorage {
 
     // to explicitly set the image as being accessed so it won't get pruned immediately
     _ = try VMStorageOCI().open(name)
+  }
+
+  /// Rejects macOS images that the current host cannot run before downloading
+  /// disk or NVRAM data. Malformed configs are left for the regular pull path
+  /// to handle.
+  private func checkHostCompatibility(manifest: OCIManifest, registry: Registry) async throws {
+    #if arch(arm64)
+      guard let configLayer = manifest.layers.first(where: { $0.mediaType == configMediaType }) else {
+        return
+      }
+
+      var configData = Data()
+      try await retry(maxAttempts: 5) {
+        configData = Data()
+        try await registry.pullBlob(configLayer.digest) { data in
+          configData.append(data)
+        }
+
+        let config = try VMConfig(fromJSON: configData)
+        if let darwin = config.platform as? Darwin {
+          try Darwin.validateHardwareModel(darwin.hardwareModel)
+        }
+      } recoverFromFailure: { error in
+        if error is URLError {
+          print("Error checking image compatibility: \"\(error.localizedDescription)\", attempting to re-try...")
+
+          return .retry
+        }
+
+        return .throw
+      }
+    #endif
   }
 
   /// Returns nil for standalone images and the missing immutable disk-file
