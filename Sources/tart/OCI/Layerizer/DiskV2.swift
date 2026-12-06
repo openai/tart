@@ -187,9 +187,16 @@ class DiskV2: Disk {
             if deduplicate && localLayerInfo.range.lowerBound == diskWritingOffset {
               // Do nothing, because the data is already on the disk that we've inherited from
             } else {
-              // Fulfil the layer contents from the local blob cache
-              let data = localLayerCache.subdata(localLayerInfo.range)
-              _ = try zeroSkippingWrite(disk, rdisk, fsBlockSize, diskWritingOffset, data)
+              // Fulfil the layer contents from the local blob cache, copying one
+              // 4 MiB chunk at a time (as zeroSkippingWrite processes them) rather
+              // than the whole layer (up to 512 MiB when pushed by Tart) for each
+              // concurrent layer
+              var diskWritingOffset = diskWritingOffset
+
+              for start in stride(from: localLayerInfo.range.lowerBound, to: localLayerInfo.range.upperBound, by: Self.holeGranularityBytes) {
+                let end = min(start + Self.holeGranularityBytes, localLayerInfo.range.upperBound)
+                diskWritingOffset = try zeroSkippingWrite(disk, rdisk, fsBlockSize, diskWritingOffset, localLayerCache.subdata(start..<end))
+              }
             }
 
             try disk.close()
@@ -273,12 +280,16 @@ class DiskV2: Disk {
             throw RuntimeError.PullFailed("failed to punch hole: \(details)")
           }
         } else {
-          try rdisk.seek(toOffset: offset)
-          let actualContentsOnDisk = try rdisk.read(upToCount: chunk.count)
+          // Keep Foundation's temporary read buffer scoped to this chunk,
+          // otherwise the buffers accumulate until the layer is done
+          try autoreleasepool {
+            try rdisk.seek(toOffset: offset)
+            let actualContentsOnDisk = try rdisk.read(upToCount: chunk.count)
 
-          if chunk != actualContentsOnDisk {
-            try disk.seek(toOffset: offset)
-            try disk.write(contentsOf: chunk)
+            if chunk != actualContentsOnDisk {
+              try disk.seek(toOffset: offset)
+              try disk.write(contentsOf: chunk)
+            }
           }
         }
 
