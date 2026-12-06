@@ -61,6 +61,17 @@ Remote images are pulled into `~/.tart/cache/OCIs/`.
 Tart is limited by functionality of Apple's `Virtualization.Framework`. At the moment `Virtualization.Framework`
 supports nested virtualization only on M3 or M4 chips running macOS 15 (Sequoia) or later and [only for Linux VMs](https://github.com/openai/tart/issues/1231#issuecomment-4410915463). By default, it is disabled, but can be enabled by passing the `--nested` flag to `tart run`.
 
+## GPU passthrough and Metal acceleration?
+
+Tart does not pass through the host GPU to a guest. Graphics support in macOS
+guests depends on Apple's `Virtualization.Framework`, and the available
+paravirtualized graphics and Metal performance vary by host and guest macOS
+version. Tart cannot enable host GPU passthrough or provide a separate virtual
+GPU.
+
+GPU-intensive workloads should run on a physical host or another environment
+that exposes the required GPU capabilities.
+
 ## Connecting to a service running on host
 
 To connect from within a virtual machine to a service running on the host machine
