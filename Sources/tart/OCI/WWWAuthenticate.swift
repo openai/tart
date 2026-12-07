@@ -27,10 +27,12 @@ class WWWAuthenticate {
           + "key=value or key=\"value\"")
       }
 
-      // Directives can be surrounded by optional whitespace[1]
+      // Directives can be surrounded by optional whitespace[1],
+      // and their names are case-insensitive[2]
       //
       // [1]: https://www.rfc-editor.org/rfc/rfc7235#section-4.1
-      let key = parts[0].trimmingCharacters(in: .whitespaces)
+      // [2]: https://www.rfc-editor.org/rfc/rfc7235#section-2.1
+      let key = parts[0].trimmingCharacters(in: .whitespaces).lowercased()
       var value = parts[1].trimmingCharacters(in: .whitespaces)
       value = value.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
 
