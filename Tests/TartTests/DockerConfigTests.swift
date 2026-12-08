@@ -55,7 +55,37 @@ final class DockerConfigTests: XCTestCase {
     }
 
     XCTAssertNil(config.findAuth(host: "ghcr.io"))
-    XCTAssertNil(config.findAuth(host: "index.docker.io"))
+    XCTAssertEqual(config.findAuth(host: "index.docker.io")?.decodeCredentials()?.0, "user")
+  }
+
+  func testAuthUnderURLKey() throws {
+    let auth = Data("user:password".utf8).base64EncodedString()
+    let config = DockerConfig(auths: [
+      "https://ghcr.io": DockerAuthConfig(auth: auth),
+      "http://localhost:5000/v2/": DockerAuthConfig(auth: auth),
+      "registry.example.com/v1/": DockerAuthConfig(auth: auth),
+    ])
+
+    for host in ["ghcr.io", "localhost:5000", "registry.example.com"] {
+      let credentials = try XCTUnwrap(config.findAuth(host: host)?.decodeCredentials(), host)
+
+      XCTAssertEqual(credentials.0, "user")
+      XCTAssertEqual(credentials.1, "password")
+    }
+
+    XCTAssertNil(config.findAuth(host: "localhost"))
+    XCTAssertNil(config.findAuth(host: "example.com"))
+  }
+
+  func testExactAuthTakesPrecedenceOverURLKey() throws {
+    let exactAuth = DockerAuthConfig(auth: Data("exact:password".utf8).base64EncodedString())
+    let urlAuth = DockerAuthConfig(auth: Data("url:password".utf8).base64EncodedString())
+    let config = DockerConfig(auths: [
+      "ghcr.io": exactAuth,
+      "https://ghcr.io": urlAuth,
+    ])
+
+    XCTAssertEqual(config.findAuth(host: "ghcr.io")?.decodeCredentials()?.0, "exact")
   }
 
   func testExactAuthTakesPrecedence() throws {
