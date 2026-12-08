@@ -45,6 +45,18 @@ struct Prune: AsyncParsableCommand {
     if olderThan == nil && spaceBudget == nil && !gc {
       throw ValidationError("at least one pruning criteria must be specified")
     }
+
+    // Int.max days is NSDateComponentUndefined, which SwiftDate counts as no days at all
+    let maxOlderThan = UInt(Int.max) - 1
+    if let olderThan = olderThan, olderThan > maxOlderThan {
+      throw ValidationError("--older-than cannot be more than \(maxOlderThan) days")
+    }
+
+    // The largest number of gigabytes that can be converted to bytes without overflowing
+    let maxSpaceBudget = UInt.max / (1024 * 1024 * 1024)
+    if let spaceBudget = spaceBudget, spaceBudget > maxSpaceBudget {
+      throw ValidationError("--space-budget cannot be more than \(maxSpaceBudget) gigabytes")
+    }
   }
 
   func run() async throws {

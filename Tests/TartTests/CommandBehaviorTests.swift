@@ -320,6 +320,26 @@ final class CommandBehaviorTests: XCTestCase {
     XCTAssertNoThrow(try Prune.parse(["--entries", "vms", "--older-than", "7"]))
   }
 
+  func testPruneRejectsOutOfRangeOlderThanAndSpaceBudget() {
+    let maxOlderThan = UInt(Int.max) - 1
+    XCTAssertNoThrow(try Prune.parseAsRoot(["--older-than", String(maxOlderThan)]))
+    for olderThan in [maxOlderThan + 1, UInt.max] {
+      XCTAssertThrowsError(try Prune.parseAsRoot(["--older-than", String(olderThan)]), "--older-than \(olderThan)") { error in
+        XCTAssertEqual(Prune.message(for: error), "--older-than cannot be more than 9223372036854775806 days")
+      }
+    }
+
+    let maxSpaceBudget = UInt.max >> 30
+    for option in ["--space-budget", "--cache-budget"] {
+      XCTAssertNoThrow(try Prune.parseAsRoot([option, String(maxSpaceBudget)]))
+      for spaceBudget in [maxSpaceBudget + 1, UInt.max] {
+        XCTAssertThrowsError(try Prune.parseAsRoot([option, String(spaceBudget)]), "\(option) \(spaceBudget)") { error in
+          XCTAssertEqual(Prune.message(for: error), "--space-budget cannot be more than 17179869183 gigabytes")
+        }
+      }
+    }
+  }
+
   func testCloneRejectsExistingDestinationUnlessOverwriteIsRequested() async throws {
     try await withTemporaryTartHome {
       let source = try makeStandaloneVM(named: "source", diskContents: "source")
