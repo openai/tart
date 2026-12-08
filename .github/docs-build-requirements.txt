@@ -1,0 +1,3 @@
+# RSS 1.20 uses dc:creator for post authors and requires GitPython 3.2.
+mkdocs-rss-plugin==1.20.0 --hash=sha256:05b6dfb6f3c1a9f7d5e1aba2b9645691130fbd2caa10de4e1091e01fb96933b8
+GitPython==3.2.1 --hash=sha256:d66b0832aa8755c1a84892937282df0befb16c97e5a64aeebd68be9c5e323f53

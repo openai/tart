@@ -3,7 +3,6 @@ site_url: https://tart.run/
 edit_uri: blob/main/docs/
 
 site_name: Tart Virtualization
-site_author: OpenAI
 copyright: © OpenAI 2022-present
 site_description: >
   Tart is a virtualization toolset to build, run and manage macOS and Linux virtual machines (VMs) on Apple Silicon.
@@ -41,6 +40,8 @@ plugins:
   - blog
   - privacy
   - rss:
+      # site_author becomes the RSS managingEditor field, which requires an email address.
+      image: https://tart.run/assets/images/TartLogo.png
       match_path: blog/posts/.*
       date_from_meta:
         as_creation: date
