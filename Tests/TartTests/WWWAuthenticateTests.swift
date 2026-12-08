@@ -37,6 +37,20 @@ final class WWWAuthenticateTests: XCTestCase {
     ], wwwAuthenticate.kvs)
   }
 
+  func testCaseInsensitiveDirectiveNames() throws {
+    // Authentication parameter names are matched case-insensitively[1]
+    //
+    // [1]: https://www.rfc-editor.org/rfc/rfc7235#section-2.1
+    let wwwAuthenticate = try WWWAuthenticate(rawHeaderValue: "Bearer Realm=\"https://auth.example.com/Token\",SERVICE=\"registry.example.com\",Scope=\"repository:org/repo:pull\"")
+
+    XCTAssertEqual("Bearer", wwwAuthenticate.scheme)
+    XCTAssertEqual([
+      "realm": "https://auth.example.com/Token",
+      "service": "registry.example.com",
+      "scope": "repository:org/repo:pull",
+    ], wwwAuthenticate.kvs)
+  }
+
   func testIncompleteHeader() throws {
     XCTAssertThrowsError(try WWWAuthenticate(rawHeaderValue: "Whatever")) {
       XCTAssertTrue($0 is RegistryError)
