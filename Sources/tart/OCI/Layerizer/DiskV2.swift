@@ -216,10 +216,12 @@ class DiskV2: Disk {
             diskWritingOffset = try zeroSkippingWrite(disk, rdisk, fsBlockSize, diskWritingOffset, data)
           }
 
+          // Keep the hash across retries, since each ranged request only contains a suffix.
+          let pulledDigest = diskLayer.digest.starts(with: "sha256:") ? Digest() : nil
           var rangeStart: Int64 = 0
 
           try await retry(maxAttempts: 5) {
-            try await registry.pullBlob(diskLayer.digest, rangeStart: rangeStart) { data in
+            try await registry.pullBlob(diskLayer.digest, rangeStart: rangeStart, digestAccumulator: pulledDigest) { data in
               try filter.write(data)
 
               // Update the progress

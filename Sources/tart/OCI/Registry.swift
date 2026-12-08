@@ -313,7 +313,7 @@ class Registry {
     }
   }
 
-  public func pullBlob(_ digest: String, rangeStart: Int64 = 0, handler: (Data) async throws -> Void) async throws {
+  public func pullBlob(_ digest: String, rangeStart: Int64 = 0, digestAccumulator: Digest? = nil, handler: (Data) async throws -> Void) async throws {
     var expectedStatusCode = HTTPCode.Ok
     var headers: [String: String] = [:]
 
@@ -333,17 +333,16 @@ class Registry {
                                                    details: body)
     }
 
-    // A blob requested by digest must hash to that digest. We can only verify
-    // it when we receive the blob from the very beginning: resumed (ranged)
-    // downloads carry just a tail of the blob.
-    let pulledDigest = (rangeStart == 0 && digest.starts(with: "sha256:")) ? Digest() : nil
+    // Range retries need the caller's accumulator with the previously consumed prefix.
+    // Without one, only complete downloads can be verified.
+    let pulledDigest = digestAccumulator ?? ((rangeStart == 0 && digest.starts(with: "sha256:")) ? Digest() : nil)
 
     for try await part in channel {
       try Task.checkCancellation()
 
-      pulledDigest?.update(part)
-
       try await handler(part)
+
+      pulledDigest?.update(part)
     }
 
     if let pulledDigest {
