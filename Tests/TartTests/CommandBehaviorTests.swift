@@ -214,6 +214,11 @@ final class CommandBehaviorTests: XCTestCase {
     XCTAssertLessThan(Date().timeIntervalSince(startedAt), 1)
   }
 
+  func testLoginRejectsImproperlyFormattedHostWithoutValidation() {
+    XCTAssertThrowsError(try Login.parse(["--no-validate", "https://ghcr.io"]))
+    XCTAssertNoThrow(try Login.parse(["--no-validate", "ghcr.io"]))
+  }
+
   func testCreateRejectsRemoteName() {
     XCTAssertThrowsError(try Create.parse(["org/vm", "--linux"]))
     XCTAssertNoThrow(try Create.parse(["vm", "--linux"]))
