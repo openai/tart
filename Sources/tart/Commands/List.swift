@@ -21,7 +21,7 @@ struct List: AsyncParsableCommand {
   @Option(help: "Output format: text or json", completion: .list(["text", "json"]))
   var format: Format = .text
 
-  @Flag(name: [.short, .long], help: ArgumentHelp("Only display VM names."))
+  @Flag(name: [.short, .long], help: ArgumentHelp("Only display VM names and skip disk size lookups."))
   var quiet: Bool = false
 
   func validate() throws {
