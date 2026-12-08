@@ -93,11 +93,28 @@ struct DockerConfig: Codable {
       return auth
     }
 
+    // Docker also matches keys stored as URLs, like "https://ghcr.io",
+    // by their host[1]
+    //
+    // [1]: https://github.com/docker/cli/blob/master/cli/config/credentials/file_store.go
+    if let (_, auth) = auths.first(where: { Self.hostname(fromAuthKey: $0.key) == host }) {
+      return auth
+    }
+
     if host.lowercased() == "docker.io" {
       return auths[Self.dockerHubAuthKey]
     }
 
     return nil
+  }
+
+  static func hostname(fromAuthKey key: String) -> String {
+    var hostname = Substring(key)
+    if let schemeEnd = hostname.range(of: "://") {
+      hostname = hostname[schemeEnd.upperBound...]
+    }
+
+    return String(hostname.prefix { $0 != "/" })
   }
 
   func findCredHelper(host: String) throws -> String? {
