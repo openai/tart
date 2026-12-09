@@ -20,22 +20,28 @@ class ControlSocket {
   init(_ controlSocketURL: URL, vmPort: UInt32 = 8080, permissions: mode_t? = nil) async throws {
     self.controlSocketURL = controlSocketURL
     self.vmPort = vmPort
-    let eventLoopGroup = MultiThreadedEventLoopGroup(numberOfThreads: 1)
-    self.eventLoopGroup = eventLoopGroup
-
-    // Remove control socket file from previous "tart run" invocations,
-    // if any, otherwise we may get the "address already in use" error
-    try? FileManager.default.removeItem(at: controlSocketURL)
 
     // Change the current working directory to a VM's base directory
     // to work around Unix domain socket 104 byte limitation [1]
     //
     // [1]: https://blog.8-p.info/en/2020/06/11/unix-domain-socket-length/
-    if let baseURL = controlSocketURL.baseURL {
-      FileManager.default.changeCurrentDirectoryPath(baseURL.absoluteURL.path(percentEncoded: false))
+    if let baseURL = controlSocketURL.baseURL,
+       !FileManager.default.changeCurrentDirectoryPath(baseURL.absoluteURL.path(percentEncoded: false)) {
+      throw Errno(rawValue: errno)
     }
 
+    let path = controlSocketURL.path(percentEncoded: false)
+    Self.removeSocket(at: path)
+
+    // With one descriptor left, socket() can throw EMFILE but NIO traps if kqueue() fails.
+    let eventLoopGroup = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+    self.eventLoopGroup = eventLoopGroup
+
+    var boundIdentity: stat?
     do {
+      // NIO starts listening as soon as it adopts the descriptor.
+      let (descriptor, identity) = try Self.bindSocket(controlSocketURL.relativePath, permissions: permissions)
+      boundIdentity = identity
       self.serverChannel = try await ServerBootstrap(group: eventLoopGroup)
         .childChannelOption(.allowRemoteHalfClosure, value: true)
         .serverChannelInitializer { channel in
@@ -44,7 +50,7 @@ class ControlSocket {
             name: "ControlSocketAcceptErrorHandler"
           )
         }
-        .bind(unixDomainSocketPath: controlSocketURL.relativePath) { childChannel in
+        .bind(descriptor) { childChannel in
           childChannel.eventLoop.makeCompletedFuture {
             return try NIOAsyncChannel<ByteBuffer, ByteBuffer>(
               wrappingChannelSynchronously: childChannel,
@@ -52,19 +58,45 @@ class ControlSocket {
             )
           }
         }
-    } catch {
-      try? await eventLoopGroup.shutdownGracefully()
-      throw error
-    }
 
-    // Restrict who can connect before run() starts accepting connections
-    if let permissions = permissions,
-       chmod(controlSocketURL.path(percentEncoded: false), permissions) != 0 {
-      let error = Errno(rawValue: errno)
-      try? await serverChannel.channel.close()
+      // NIO closes an adopted descriptor but leaves its pathname to the caller.
+      serverChannel.channel.closeFuture.whenComplete { _ in
+        Self.removeSocket(at: path, matching: identity)
+      }
+    } catch {
+      if let boundIdentity { Self.removeSocket(at: path, matching: boundIdentity) }
       try? await eventLoopGroup.shutdownGracefully()
       throw error
     }
+  }
+
+  private static func removeSocket(at path: String, matching original: stat? = nil) {
+    var current = stat()
+    guard lstat(path, &current) == 0, current.st_mode & S_IFMT == S_IFSOCK else { return }
+    if let original, original.st_dev != current.st_dev || original.st_ino != current.st_ino { return }
+    unlink(path)
+  }
+
+  static func bindSocket(_ path: String, permissions: mode_t?) throws -> (descriptor: CInt, identity: stat) {
+    let address = try SocketAddress(unixDomainSocketPath: path)
+    let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard descriptor >= 0 else { throw Errno(rawValue: errno) }
+
+    var identity = stat()
+    guard fcntl(descriptor, F_SETFD, FD_CLOEXEC) != -1,
+          address.withSockAddr({ bind(descriptor, $0, socklen_t($1)) }) == 0,
+          lstat(path, &identity) == 0 else {
+      let error = Errno(rawValue: errno)
+      close(descriptor)
+      throw error
+    }
+    if let permissions, fchmodat(AT_FDCWD, path, permissions, AT_SYMLINK_NOFOLLOW) != 0 {
+      let error = Errno(rawValue: errno)
+      close(descriptor)
+      removeSocket(at: path, matching: identity)
+      throw error
+    }
+    return (descriptor, identity)
   }
 
   func run() async throws {
