@@ -31,6 +31,89 @@ final class ControlSocketTests: XCTestCase {
     try await eventLoopGroup.shutdownGracefully()
   }
 
+  func testInitializerAppliesRequestedPermissions() async throws {
+    let temporaryDirectory = try makeTemporaryDirectory()
+    let originalDirectory = FileManager.default.currentDirectoryPath
+    defer {
+      FileManager.default.changeCurrentDirectoryPath(originalDirectory)
+      try? FileManager.default.removeItem(at: temporaryDirectory)
+    }
+
+    let socketURL = URL(fileURLWithPath: "vsock-4000.sock", relativeTo: temporaryDirectory)
+    let controlSocket = try await ControlSocket(socketURL, vmPort: 4000, permissions: 0o600)
+
+    let attributes = try FileManager.default.attributesOfItem(atPath: socketURL.path)
+    XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+    XCTAssertEqual(controlSocket.vmPort, 4000)
+
+    try await closeListener(controlSocket)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: socketURL.path))
+  }
+
+  func testRestrictedSocketHasPermissionsBeforeListening() throws {
+    let directory = try makeTemporaryDirectory()
+    let originalDirectory = FileManager.default.currentDirectoryPath
+    let originalMask = umask(0o002)
+    defer {
+      umask(originalMask)
+      FileManager.default.changeCurrentDirectoryPath(originalDirectory)
+      try? FileManager.default.removeItem(at: directory)
+    }
+
+    XCTAssertTrue(FileManager.default.changeCurrentDirectoryPath(directory.path))
+    let path = "vsock-4000.sock"
+    let (descriptor, _) = try ControlSocket.bindSocket(path, permissions: 0o600)
+    defer { close(descriptor) }
+
+    let attributes = try FileManager.default.attributesOfItem(atPath: path)
+    XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+    XCTAssertEqual(fcntl(descriptor, F_GETFD), FD_CLOEXEC)
+    let client = socket(AF_UNIX, SOCK_STREAM, 0)
+    defer { close(client) }
+    let address = try SocketAddress(unixDomainSocketPath: path)
+    let result = address.withSockAddr { connect(client, $0, socklen_t($1)) }
+    let error = errno
+    XCTAssertEqual(result, -1)
+    XCTAssertEqual(error, ECONNREFUSED)
+  }
+
+  private func closeListener(_ listener: ControlSocket) async throws {
+    // Release the inbound iterator while its event loop is still running.
+    try await listener.serverChannel.executeThenClose { inbound in
+      _ = inbound.makeAsyncIterator()
+    }
+    try await listener.eventLoopGroup.shutdownGracefully()
+  }
+
+  func testCleanupPreservesReplacementSocketAndFile() async throws {
+    let directory = try makeTemporaryDirectory()
+    let originalDirectory = FileManager.default.currentDirectoryPath
+    defer {
+      FileManager.default.changeCurrentDirectoryPath(originalDirectory)
+      try? FileManager.default.removeItem(at: directory)
+    }
+
+    let url = URL(fileURLWithPath: "vsock-4000.sock", relativeTo: directory)
+    let first = try await ControlSocket(url, vmPort: 4000, permissions: 0o600)
+    let second = try await ControlSocket(url, vmPort: 4000, permissions: 0o600)
+    try await closeListener(first)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+
+    try FileManager.default.removeItem(at: url)
+    let contents = Data("replacement".utf8)
+    try contents.write(to: url)
+    try await closeListener(second)
+    XCTAssertEqual(try Data(contentsOf: url), contents)
+
+    do {
+      let unexpected = try await ControlSocket(url, vmPort: 4000, permissions: 0o600)
+      try await closeListener(unexpected)
+      XCTFail("Startup should refuse to replace a regular file")
+    } catch {
+      XCTAssertEqual(try Data(contentsOf: url), contents)
+    }
+  }
+
   func testAcceptErrorsRetryReadingAndForwardOtherErrors() async throws {
     let temporaryDirectory = try makeTemporaryDirectory()
     let originalDirectory = FileManager.default.currentDirectoryPath
