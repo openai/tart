@@ -321,10 +321,8 @@ struct VMDirectory: Prunable {
 
   private func resizeASIFDisk(_ sizeGB: UInt16) throws {
     do {
-      let diskImageInfo = try Diskutil.imageInfo(diskURL)
-
-      let currentSizeBytes = try diskImageInfo.totalBytes()
-      let desiredSizeBytes = UInt64(sizeGB) * 1000 * 1000 * 1000
+      let currentSizeBytes = try asifDiskSizeBytes()
+      let desiredSizeBytes = Int(sizeGB) * 1000 * 1000 * 1000
 
       if desiredSizeBytes < currentSizeBytes {
         let currentLengthHuman = ByteCountFormatter().string(fromByteCount: Int64(currentSizeBytes))
@@ -335,8 +333,12 @@ struct VMDirectory: Prunable {
       } else if desiredSizeBytes > currentSizeBytes {
         // Resize the ASIF disk image using diskutil
         try performASIFResize(sizeGB)
-      } else {
-        // If sizes are equal, no action needed
+      }
+
+      let modificationTimeNanoseconds = diskURL.asifDiskModificationTimeNanoseconds()
+      let actualSizeBytes = try Diskutil.imageInfo(diskURL).totalBytes()
+      if let modificationTimeNanoseconds {
+        diskURL.cacheASIFDiskSizeBytes(actualSizeBytes, ifModificationTimeIs: modificationTimeNanoseconds)
       }
     } catch let error as RuntimeError {
       throw error
@@ -482,10 +484,25 @@ struct VMDirectory: Prunable {
 
     return switch vmConfig.diskFormat {
     case .raw:
-      try sizeBytes()
+      try diskURL.sizeBytes()
     case .asif:
-      try Diskutil.imageInfo(diskURL).totalBytes()
+      try asifDiskSizeBytes()
     }
+  }
+
+  private func asifDiskSizeBytes() throws -> Int {
+    let modificationTimeNanoseconds = diskURL.asifDiskModificationTimeNanoseconds()
+    if let modificationTimeNanoseconds,
+       let cachedSizeBytes = diskURL.cachedASIFDiskSizeBytes(forModificationTime: modificationTimeNanoseconds) {
+      return cachedSizeBytes
+    }
+
+    let sizeBytes = try Diskutil.imageInfo(diskURL).totalBytes()
+    if let modificationTimeNanoseconds {
+      diskURL.cacheASIFDiskSizeBytes(sizeBytes, ifModificationTimeIs: modificationTimeNanoseconds)
+    }
+
+    return sizeBytes
   }
 
   func markExplicitlyPulled() {
