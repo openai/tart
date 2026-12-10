@@ -98,6 +98,7 @@ nav:
       - "GitLab Runner": integrations/gitlab-runner.md
       - "Buildkite": integrations/buildkite.md
       - "Packer": integrations/packer.md
+      - "UI automation (MCP)": integrations/tart-vmui.md
   - "Orchestration":
       - "Quick Start": orchard/quick-start.md
       - "Architecture and Security": orchard/architecture-and-security.md
