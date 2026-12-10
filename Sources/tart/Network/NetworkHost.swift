@@ -7,22 +7,8 @@ import vmnet
 class NetworkHost: Network {
   private let attachment: VZNetworkDeviceAttachment
 
-  init() throws {
-    var status = vmnet_return_t.VMNET_SUCCESS
-    guard let configuration = vmnet_network_configuration_create(.VMNET_HOST_MODE, &status) else {
-      throw RuntimeError.Generic("Failed to create a vmnet configuration for host-only networking: \(status)")
-    }
-    defer { Unmanaged<CFTypeRef>.fromOpaque(UnsafeRawPointer(configuration)).release() }
-
-    guard let network = vmnet_network_create(configuration, &status) else {
-      var message = "Failed to create a vmnet network for host-only networking: \(status)"
-
-      if status == .VMNET_NOT_AUTHORIZED {
-        message += ". Creating a vmnet network requires root privileges or a properly signed app with the com.apple.vm.networking entitlement."
-      }
-
-      throw RuntimeError.Generic(message)
-    }
+  init(mtu: UInt32? = nil) throws {
+    let network = try createVmnetNetwork(mode: .VMNET_HOST_MODE, mtu: mtu, description: "host-only networking")
     defer { Unmanaged<CFTypeRef>.fromOpaque(UnsafeRawPointer(network)).release() }
 
     attachment = VZVmnetNetworkDeviceAttachment(network: network)

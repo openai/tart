@@ -16,8 +16,11 @@ class Softnet: Network {
   private let monitorTaskFinished = ManagedAtomic<Bool>(false)
 
   let vmFD: Int32
+  private let mtu: UInt32?
 
-  init(vmMACAddress: String, extraArguments: [String] = [], controlFD: Int32? = nil) throws {
+  init(vmMACAddress: String, extraArguments: [String] = [], controlFD: Int32? = nil, mtu: UInt32? = nil) throws {
+    self.mtu = mtu
+
     if let controlFD = controlFD {
       guard controlFD > STDERR_FILENO else {
         throw SoftnetError.InitializationFailed(why: "Softnet control file descriptor must be greater than 2")
@@ -48,6 +51,9 @@ class Softnet: Network {
 
     process.executableURL = try Self.softnetExecutableURL()
     process.arguments = ["--vm-fd", String(STDIN_FILENO), "--vm-mac-address", vmMACAddress] + extraArguments
+    if let mtu = mtu {
+      process.arguments! += ["--mtu", String(mtu)]
+    }
     process.standardInput = FileHandle(fileDescriptor: softnetFD, closeOnDealloc: false)
 
     if let controlFileHandle = controlFileHandle {
@@ -151,7 +157,11 @@ class Softnet: Network {
 
   func attachments() -> [VZNetworkDeviceAttachment] {
     let fh = FileHandle.init(fileDescriptor: vmFD)
-    return [VZFileHandleNetworkDeviceAttachment(fileHandle: fh)]
+    let attachment = VZFileHandleNetworkDeviceAttachment(fileHandle: fh)
+    if let mtu = mtu {
+      attachment.maximumTransmissionUnit = Int(mtu)
+    }
+    return [attachment]
   }
 
   static func configureSUIDBitIfNeeded() throws {
