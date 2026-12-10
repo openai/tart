@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/docs.yml
+      - .github/docs-build-requirements.txt
       - docs/**
       - mkdocs.yml
       - Resources/**
@@ -12,6 +13,7 @@ on:
       - main
     paths:
       - .github/workflows/docs.yml
+      - .github/docs-build-requirements.txt
       - docs/**
       - mkdocs.yml
       - Resources/**
@@ -38,8 +40,13 @@ jobs:
           docker run --rm \
             --user "$(id -u):$(id -g)" \
             --volume "$PWD:/docs" \
+            --entrypoint /bin/sh \
             ghcr.io/squidfunk/mkdocs-material:9.7.6@sha256:868ad4d39fb5865b72d00173ade00f4eae2b38dde7ff790a011cc44ce4a8ff8e \
-            build
+            -ec '
+              python -m pip install --no-cache-dir --no-deps --require-hashes \
+                --target /tmp/mkdocs-plugins -r .github/docs-build-requirements.txt
+              PYTHONPATH=/tmp/mkdocs-plugins mkdocs build
+            '
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: site
