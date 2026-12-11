@@ -103,6 +103,34 @@ ssh admin@$(tart ip tahoe-base)
     sshpass -p admin ssh -o "StrictHostKeyChecking no" -o "UserKnownHostsFile=/dev/null" admin@$(tart ip tahoe-base) < script.sh
     ```
 
+## VNC access
+
+A VM can be run headless with a VNC server attached to its display:
+
+```bash
+tart run --no-graphics --vnc-experimental tahoe-base
+```
+
+Later, or from another terminal, get that VNC server's connection string like this:
+
+```bash
+tart vnc-url tahoe-base
+vnc://:abandon-ability-able-about@127.0.0.1:55352
+```
+
+The same connection is also saved as a [`.vncloc`](https://sixcolors.com/post/2024/11/quick-tip-one-touch-screen-sharing/) document that opens directly in Screen Sharing:
+
+```bash
+open ~/.tart/vms/tahoe-base/vnc.vncloc
+```
+
+!!! tip "Waiting for a VM to boot"
+    The connection string becomes available shortly after the VM starts. Use the `--wait` argument to wait for it:
+
+    ```bash
+    tart vnc-url tahoe-base --wait 120
+    ```
+
 ## Creating VM images
 
 Tart supports macOS and Linux virtual machines. All commands like `run` and `pull` work the same way regardless of the underlying OS a particular VM image has.

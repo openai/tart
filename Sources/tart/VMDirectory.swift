@@ -37,6 +37,10 @@ struct VMDirectory: Prunable {
     URL(fileURLWithPath: "vsock-\(port).sock", relativeTo: baseURL)
   }
 
+  var vnclocFile: URL {
+    baseURL.appendingPathComponent("vnc.vncloc")
+  }
+
   var explicitlyPulledMark: URL {
     baseURL.appendingPathComponent(".explicitly-pulled")
   }

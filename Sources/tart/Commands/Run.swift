@@ -576,6 +576,9 @@ struct Run: AsyncParsableCommand {
       throw RuntimeError.VMAlreadyRunning("VM \"\(name)\" is already running!")
     }
 
+    // A VM that was SIGKILLed leaves the previous run's VNC connection file behind
+    try? FileManager.default.removeItem(at: vmDir.vnclocFile)
+
     // now VM state will return "running" so we can unlock
     try storageLock.unlock()
 
@@ -632,6 +635,11 @@ struct Run: AsyncParsableCommand {
         if let vncImpl = vncImpl {
           let vncURL = try await vncImpl.waitForURL(netBridged: !netBridged.isEmpty)
 
+          // The .vncloc format opens in Screen Sharing with a double-click
+          if let vncloc = try? PropertyListSerialization.data(fromPropertyList: ["URL": vncURL.absoluteString], format: .xml, options: 0) {
+            try? vncloc.write(to: vmDir.vnclocFile, options: .atomic)
+          }
+
           if noGraphics || ProcessInfo.processInfo.environment["CI"] != nil {
             print("VNC server is running at \(vncURL)")
           } else {
@@ -660,6 +668,7 @@ struct Run: AsyncParsableCommand {
 
         if let vncImpl = vncImpl {
           try vncImpl.stop()
+          try? FileManager.default.removeItem(at: vmDir.vnclocFile)
         }
 
         OTel.shared.flush()
