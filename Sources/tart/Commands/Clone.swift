@@ -31,7 +31,7 @@ struct Clone: AsyncParsableCommand {
   @Flag(help: .hidden)
   var deduplicate: Bool = false
 
-  @Flag(help: "create a stacked disk that uses the source image as an immutable base")
+  @Flag(help: "create a stacked disk that uses the source VM or image as an immutable base")
   var stacked: Bool = false
 
   @Flag(help: "overwrite an existing local VM")
@@ -65,9 +65,6 @@ struct Clone: AsyncParsableCommand {
     try rejectExistingDestination(localStorage)
 
     if stacked {
-      guard remoteName != nil else {
-        throw ValidationError("--stacked requires a remote image")
-      }
       try DiskImageStack.requireSupport()
     }
 
@@ -125,7 +122,10 @@ struct Clone: AsyncParsableCommand {
         guard try VMConfig(fromURL: sourceVM.configURL).os == .darwin else {
           throw ValidationError("--stacked currently supports only macOS images")
         }
-        try sourceVM.cloneAsStackedBase(to: tmpVMDir, generateMAC: generateMAC)
+        guard sourceState == .Stopped else {
+          throw RuntimeError.VMConfigurationError("VM \"\(sourceName)\" must be stopped before cloning")
+        }
+        try sourceVM.cloneAsStackedBase(to: tmpVMDir, generateMAC: generateMAC, isLocal: remoteName == nil)
       } else if sourceVM.isStackedCachedImage {
         try sourceVM.cloneStacked(to: tmpVMDir, copyWritableOverlay: false, generateMAC: generateMAC)
       } else if sourceVM.isStackedVM {
