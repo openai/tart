@@ -49,7 +49,7 @@ struct Push: AsyncParsableCommand {
     let ociStorage = try VMStorageOCI()
     let localVMDir = try VMStorageHelper.open(localName)
     let lock = try localVMDir.lock()
-    if try !lock.trylock() {
+    if try !lock.trylockShared() {
       throw RuntimeError.VMIsRunning(localName)
     }
 

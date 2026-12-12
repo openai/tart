@@ -24,6 +24,13 @@ class PIDLock {
     return locked
   }
 
+  // A shared lock keeps out trylock() and lock(), but pid() doesn't report its holder,
+  // so the VM is not considered running
+  func trylockShared() throws -> Bool {
+    let (locked, _) = try lockWrapper(F_SETLK, F_RDLCK, "failed to lock \(url)")
+    return locked
+  }
+
   func lock() throws {
     _ = try lockWrapper(F_SETLKW, F_WRLCK, "failed to lock \(url)")
   }

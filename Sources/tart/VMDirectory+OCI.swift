@@ -159,6 +159,14 @@ extension VMDirectory {
     // Read VM's config and push it as blob
     let config = try VMConfig(fromURL: configURL)
 
+    // Closing the descriptor that config.json was just read through releases
+    // the caller's fcntl PID lock, so take a fresh lock for the rest of the push
+    let lock = try lock()
+    guard try lock.trylockShared() else {
+      throw RuntimeError.VMIsRunning(name)
+    }
+    defer { try? lock.unlock() }
+
     // Add disk format label automatically
     var labels = labels
     labels[diskFormatLabel] = config.diskFormat.rawValue
@@ -230,14 +238,6 @@ extension VMDirectory {
     }
 
     let localManifest = try OCIManifest(fromJSON: Data(contentsOf: manifestURL))
-    // pushToRegistry() reads config.json before reaching this point. Closing
-    // that read descriptor can release the caller's fcntl PID lock, so take a
-    // fresh lock before hashing, uploading, and inspecting the writable overlay.
-    let stackedDiskLock = try lock()
-    guard try stackedDiskLock.trylock() else {
-      throw RuntimeError.VMIsRunning(name)
-    }
-    defer { try? stackedDiskLock.unlock() }
 
     let inheritedGroups: [TartDiskFileGroup]
     switch try localManifest.tartDiskRepresentation() {
