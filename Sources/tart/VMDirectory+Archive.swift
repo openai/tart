@@ -60,7 +60,26 @@ extension VMDirectory {
       return
     }
 
-    try encodeStream.writeDirectoryContents(archiveFrom: FilePath(archiveSourceURL.path), keySet: keySet)
+    // The connection document embeds a live VNC passphrase while the VM is
+    // running and archives are routinely created world-readable (0644) and
+    // shared around, so neither the document nor its atomic-rename temporary
+    // belongs in the export. The searchExclude message is dispatched for each
+    // path during the directory traversal and returning skip prunes it from
+    // the archive
+    let excludedNames = [vnclocFile.lastPathComponent, vnclocTemporaryFile.lastPathComponent]
+
+    try encodeStream.writeDirectoryContents(
+      archiveFrom: FilePath(archiveSourceURL.path),
+      keySet: keySet,
+      selectUsing: { message, path, _ in
+        if message == .searchExclude,
+           excludedNames.contains(where: { name in path.string == name || path.string.hasSuffix("/\(name)") }) {
+          return .skip
+        }
+
+        return .ok
+      }
+    )
   }
 
   func importFromArchive(path: String) throws {

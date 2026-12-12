@@ -41,6 +41,10 @@ struct VMDirectory: Prunable {
     baseURL.appendingPathComponent("vnc.vncloc")
   }
 
+  var vnclocTemporaryFile: URL {
+    vnclocFile.appendingPathExtension("tmp")
+  }
+
   /// Atomically writes the double-clickable .vncloc document for a VNC URL.
   ///
   /// The document is created with owner-only (0600) permissions since the
@@ -48,7 +52,7 @@ struct VMDirectory: Prunable {
   func writeVNCURL(_ vncURL: URL) throws {
     let data = try PropertyListSerialization.data(fromPropertyList: ["URL": vncURL.absoluteString], format: .xml, options: 0)
 
-    let temporaryURL = vnclocFile.appendingPathExtension("tmp")
+    let temporaryURL = vnclocTemporaryFile
     try? FileManager.default.removeItem(at: temporaryURL)
 
     // Pass the desired mode at creation time, so that the file is not created group or world-readable
@@ -69,7 +73,7 @@ struct VMDirectory: Prunable {
     if let data = try? Data(contentsOf: vnclocFile),
        let propertyList = try? PropertyListSerialization.propertyList(from: data, format: nil),
        let vncURL = (propertyList as? [String: Any])?["URL"] as? String {
-         return vncURL
+      return vncURL
     } else {
       throw RuntimeError.VMMissingFiles("VM is missing vncloc file, it is corrupted, or you lack permission to read it")
     }
