@@ -40,6 +40,6 @@ struct VNCURL: AsyncParsableCommand {
       }
     } while Date.now < waitUntil
 
-    throw RuntimeError.Generic("no VNC connection string found, was the VM started with --vnc-experimental?")
+    throw RuntimeError.Generic("no VNC connection string found, was the VM started with --vnc or --vnc-experimental?")
   }
 }
