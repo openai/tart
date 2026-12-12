@@ -33,7 +33,7 @@ struct VNCURL: AsyncParsableCommand {
         return
       }
 
-      // wait a second, but don't sleep past the deadline
+      // wait up to a second before polling again, but don't sleep past the deadline
       let remaining = waitUntil.timeIntervalSinceNow
       if remaining > 0 {
         try await Task.sleep(nanoseconds: UInt64(min(remaining, 1) * 1_000_000_000))
