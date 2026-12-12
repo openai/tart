@@ -1,6 +1,7 @@
 import os
 import platform
 import plistlib
+import stat
 import uuid
 
 import pytest
@@ -60,6 +61,10 @@ def test_vnc_url_screen_sharing(tart):
     vncloc_path = os.path.join(tart.home(), "vms", vm_name, "vnc.vncloc")
     with open(vncloc_path, "rb") as vncloc_file:
         assert plistlib.load(vncloc_file)["URL"] == vnc_url
+
+    # The .vncloc document carries a generated passphrase, so it must be
+    # readable by the owner only, regardless of the umask
+    assert stat.S_IMODE(os.stat(vncloc_path).st_mode) == 0o600
 
     tart.run(["stop", vm_name])
     tart_run_process.wait()

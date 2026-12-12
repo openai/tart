@@ -31,6 +31,36 @@ final class VMDirectoryTests: XCTestCase {
     XCTAssertNotNil(linux.machineIdentifier)
   }
 
+  func testWriteVNCURLCreatesOwnerReadableOnlyDocument() throws {
+    let vmDir = try temporaryVMDirectory()
+    let vncURL = URL(string: "vnc://:abandon-ability-able-about@127.0.0.1:55352")!
+
+    let oldUmask = umask(0o022)
+    defer { umask(oldUmask) }
+
+    try vmDir.writeVNCURL(vncURL)
+
+    // The connection string embeds a generated passphrase, so the document
+    // must end up owner-only regardless of the umask
+    let attributes = try FileManager.default.attributesOfItem(atPath: vmDir.vnclocFile.path)
+    XCTAssertEqual(attributes[.posixPermissions] as? NSNumber, NSNumber(value: 0o600))
+
+    let propertyList = try PropertyListSerialization.propertyList(from: Data(contentsOf: vmDir.vnclocFile), format: nil)
+    XCTAssertEqual((propertyList as? [String: Any])?["URL"] as? String, vncURL.absoluteString)
+
+    XCTAssertFalse(FileManager.default.fileExists(atPath: vmDir.vnclocFile.appendingPathExtension("tmp").path))
+  }
+
+  func testWriteVNCURLReplacesExistingDocument() throws {
+    let vmDir = try temporaryVMDirectory()
+
+    try vmDir.writeVNCURL(URL(string: "vnc://192.168.64.2")!)
+    try vmDir.writeVNCURL(URL(string: "vnc://192.168.64.3")!)
+
+    let propertyList = try PropertyListSerialization.propertyList(from: Data(contentsOf: vmDir.vnclocFile), format: nil)
+    XCTAssertEqual((propertyList as? [String: Any])?["URL"] as? String, "vnc://192.168.64.3")
+  }
+
   @discardableResult
   private func writeLinuxConfig(machineIdentifier: VZGenericMachineIdentifier?, to vmDir: VMDirectory) throws -> VMConfig {
     var linux = Linux()

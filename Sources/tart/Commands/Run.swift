@@ -636,9 +636,7 @@ struct Run: AsyncParsableCommand {
           let vncURL = try await vncImpl.waitForURL(netBridged: !netBridged.isEmpty)
 
           // The .vncloc format is just a plist with a URL/string key-value pair
-          if let vncloc = try? PropertyListSerialization.data(fromPropertyList: ["URL": vncURL.absoluteString], format: .xml, options: 0) {
-            try? vncloc.write(to: vmDir.vnclocFile, options: .atomic)
-          }
+          try? vmDir.writeVNCURL(vncURL)
 
           if noGraphics || ProcessInfo.processInfo.environment["CI"] != nil {
             print("VNC server is running at \(vncURL)")

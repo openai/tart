@@ -41,6 +41,40 @@ struct VMDirectory: Prunable {
     baseURL.appendingPathComponent("vnc.vncloc")
   }
 
+  /// Atomically writes the double-clickable .vncloc document for a VNC URL.
+  ///
+  /// The document is created with owner-only (0600) permissions since the
+  /// --vnc-experimental connection string embeds a VNC passphrase.
+  func writeVNCURL(_ vncURL: URL) throws {
+    let data = try PropertyListSerialization.data(fromPropertyList: ["URL": vncURL.absoluteString], format: .xml, options: 0)
+
+    let temporaryURL = vnclocFile.appendingPathExtension("tmp")
+    try? FileManager.default.removeItem(at: temporaryURL)
+
+    // Pass the desired mode at creation time, so that the file is not created group or world-readable
+    guard FileManager.default.createFile(atPath: temporaryURL.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+    // ensure that the file is 0o600, since open(2) masks the requested mode with the process umask it could be less
+    try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: 0o600)], ofItemAtPath: temporaryURL.path)
+
+    // atomically replace any existing document while preserving the mode set above
+    guard rename(temporaryURL.path, vnclocFile.path) == 0 else {
+      try? FileManager.default.removeItem(at: temporaryURL)
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+  }
+
+  func readVNCURL() throws -> String {
+    if let data = try? Data(contentsOf: vnclocFile),
+       let propertyList = try? PropertyListSerialization.propertyList(from: data, format: nil),
+       let vncURL = (propertyList as? [String: Any])?["URL"] as? String {
+         return vncURL
+    } else {
+      throw RuntimeError.VMMissingFiles("VM is missing vncloc file, it is corrupted, or you lack permission to read it")
+    }
+  }
+
   var explicitlyPulledMark: URL {
     baseURL.appendingPathComponent(".explicitly-pulled")
   }

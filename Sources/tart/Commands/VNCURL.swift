@@ -17,28 +17,29 @@ struct VNCURL: AsyncParsableCommand {
   func run() async throws {
     let vmDir = try VMStorageLocal().open(name)
 
-    // A stopped VM's VNC server is gone, even if a SIGKILLed "tart run"
-    // left the connection file behind
-    guard try vmDir.running() else {
-      throw RuntimeError.VMNotRunning(name)
-    }
-
     let waitUntil = Calendar.current.date(byAdding: .second, value: Int(wait), to: Date.now)!
 
-    repeat {
-      if let data = try? Data(contentsOf: vmDir.vnclocFile),
-         let propertyList = try? PropertyListSerialization.propertyList(from: data, format: nil),
-         let vncURL = (propertyList as? [String: Any])?["URL"] as? String {
+    while true {
+      // Get the connection url from the vncloc file if the vm is running
+      if try vmDir.running(), let vncURL = try? vmDir.readVNCURL() {
         print(vncURL)
         return
       }
 
-      // wait up to a second before polling again, but don't sleep past the deadline
       let remaining = waitUntil.timeIntervalSinceNow
-      if remaining > 0 {
-        try await Task.sleep(nanoseconds: UInt64(min(remaining, 1) * 1_000_000_000))
+      guard remaining > 0 else {
+        break
       }
-    } while Date.now < waitUntil
+
+      // wait up to a second before polling again, but don't sleep past the deadline
+      try await Task.sleep(nanoseconds: UInt64(min(remaining, 1) * 1_000_000_000))
+    }
+
+    // "tart run" acquires the PID lock shortly after being started, so we shouldn't
+    // report the "not running" state until the wait deadline has passed
+    guard try vmDir.running() else {
+      throw RuntimeError.VMNotRunning(name)
+    }
 
     throw RuntimeError.Generic("no VNC connection string found, was the VM started with --vnc or --vnc-experimental?")
   }
