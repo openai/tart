@@ -576,7 +576,12 @@ struct Run: AsyncParsableCommand {
       throw RuntimeError.VMAlreadyRunning("VM \"\(name)\" is already running!")
     }
 
-    // A VM that was SIGKILLed leaves the previous run's VNC connection file behind
+    // A VM that was SIGKILLed leaves the previous run's VNC connection file
+    // behind. This deletion happens under the storage lock (and after the PID
+    // lock above, so a concurrent "tart run" that fails to acquire it never
+    // removes the file of the run that owns it), which is the same lock that
+    // "tart vnc-url" takes to read the file, ensuring polls of a restarting VM
+    // never see the stale document.
     try? FileManager.default.removeItem(at: vmDir.vnclocFile)
 
     // now VM state will return "running" so we can unlock

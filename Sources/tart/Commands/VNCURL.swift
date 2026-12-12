@@ -20,8 +20,7 @@ struct VNCURL: AsyncParsableCommand {
     let waitUntil = Calendar.current.date(byAdding: .second, value: Int(wait), to: Date.now)!
 
     while true {
-      // Get the connection url from the vncloc file if the vm is running
-      if try vmDir.running(), let vncURL = try? vmDir.readVNCURL() {
+      if let vncURL = try currentVNCURL(vmDir: vmDir) {
         print(vncURL)
         return
       }
@@ -42,5 +41,25 @@ struct VNCURL: AsyncParsableCommand {
     }
 
     throw RuntimeError.Generic("no VNC connection string found, was the VM started with --vnc or --vnc-experimental?")
+  }
+
+  /// Reads the vncloc document of a running VM, or nil if the VM is not running
+  /// or has not published its connection string yet.
+  ///
+  /// The check and read happen under the same storage lock that "tart run"
+  /// holds from acquiring the VM's PID lock through deleting the stale
+  /// document left behind by a SIGKILLed run. Without it, a poll landing
+  /// between those two operations would return the previous run's
+  /// port and passphrase instead of waiting for the current connection.
+  private func currentVNCURL(vmDir: VMDirectory) throws -> String? {
+    let storageLock = try FileLock(lockURL: Config().tartHomeDir)
+    try storageLock.lock()
+    defer { withExtendedLifetime(storageLock) {} }
+
+    guard try vmDir.running() else {
+      return nil
+    }
+
+    return try? vmDir.readVNCURL()
   }
 }
