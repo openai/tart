@@ -19,10 +19,18 @@ struct VNCURL: AsyncParsableCommand {
 
     let waitUntil = Calendar.current.date(byAdding: .second, value: Int(wait), to: Date.now)!
 
+    // Whether the last poll was denied the storage lock
+    var storageBusy = false
+
     while true {
-      if let vncURL = try currentVNCURL(vmDir: vmDir) {
+      switch try pollVNCURL(vmDir: vmDir) {
+      case .connected(let vncURL):
         print(vncURL)
         return
+      case .waiting:
+        storageBusy = false
+      case .storageBusy:
+        storageBusy = true
       }
 
       let remaining = waitUntil.timeIntervalSinceNow
@@ -40,26 +48,51 @@ struct VNCURL: AsyncParsableCommand {
       throw RuntimeError.VMNotRunning(name)
     }
 
+    if storageBusy {
+      throw RuntimeError.Generic("timed out waiting for the storage lock, another tart operation is busy (it is held for the entire VM startup, including remote --dir downloads)")
+    }
+
     throw RuntimeError.Generic("no VNC connection string found, was the VM started with --vnc or --vnc-experimental?")
   }
 
-  /// Reads the vncloc document of a running VM, or nil if the VM is not running
-  /// or has not published its connection string yet.
+  /// The outcome of a single attempt to read a VM's connection document.
+  private enum PollResult {
+    /// The VM is running and has published its connection string.
+    case connected(String)
+    /// The VM is not running, or has not published its connection string yet.
+    case waiting
+    /// Another tart operation holds the storage lock, so nothing could be
+    /// checked without risking a stale read.
+    case storageBusy
+  }
+
+  /// Reads the vncloc document of a running VM.
   ///
   /// The check and read happen under the same storage lock that "tart run"
   /// holds from acquiring the VM's PID lock through deleting the stale
-  /// document left behind by a SIGKILLed run. Without it, a poll landing
-  /// between those two operations would return the previous run's
-  /// port and passphrase instead of waiting for the current connection.
-  private func currentVNCURL(vmDir: VMDirectory) throws -> String? {
+  /// document left behind by a SIGKILLed run, so a poll never returns the
+  /// previous run's port and passphrase for a VM that is restarting.
+  ///
+  /// The lock is taken without blocking though, since "tart run" holds it for
+  /// the entire startup, including downloading uncached remote --dir
+  /// archives, which can take minutes. A contended lock is reported as
+  /// .storageBusy instead, keeping the --wait deadline as the only bound on
+  /// how long the caller polls.
+  private func pollVNCURL(vmDir: VMDirectory) throws -> PollResult {
     let storageLock = try FileLock(lockURL: Config().tartHomeDir)
-    try storageLock.lock()
+    guard try storageLock.trylock() else {
+      return .storageBusy
+    }
     defer { withExtendedLifetime(storageLock) {} }
 
     guard try vmDir.running() else {
-      return nil
+      return .waiting
     }
 
-    return try? vmDir.readVNCURL()
+    guard let vncURL = try? vmDir.readVNCURL() else {
+      return .waiting
+    }
+
+    return .connected(vncURL)
   }
 }
