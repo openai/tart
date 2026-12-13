@@ -429,6 +429,49 @@ final class CommandBehaviorTests: XCTestCase {
     }
   }
 
+  func testStopReportsSuspendedStateRemovalFailure() async throws {
+    try await withTemporaryTartHome {
+      let vmDir = try makeSuspendedVM()
+      try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: vmDir.baseURL.path)
+      defer {
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: vmDir.baseURL.path)
+      }
+
+      do {
+        try await Stop.parse([vmDir.name]).run()
+        XCTFail("stop should report the failure to remove the saved state")
+      } catch let error as CocoaError {
+        XCTAssertEqual(error.code, .fileWriteNoPermission)
+        XCTAssertEqual(error.filePath, vmDir.stateURL.path)
+      }
+
+      XCTAssertTrue(FileManager.default.fileExists(atPath: vmDir.stateURL.path))
+      XCTAssertEqual(try vmDir.state(), .Suspended)
+    }
+  }
+
+  func testStopRemovesSuspendedState() async throws {
+    try await withTemporaryTartHome {
+      let vmDir = try makeSuspendedVM()
+
+      try await Stop.parse([vmDir.name]).run()
+
+      XCTAssertFalse(FileManager.default.fileExists(atPath: vmDir.stateURL.path))
+      XCTAssertEqual(try vmDir.state(), .Stopped)
+    }
+  }
+
+  func testStopSuspendedSucceedsIfStateFileDisappears() throws {
+    try withTemporaryTartHome {
+      let vmDir = try makeSuspendedVM()
+      try FileManager.default.removeItem(at: vmDir.stateURL)
+
+      try Stop.parse([vmDir.name]).stopSuspended(vmDir)
+
+      XCTAssertEqual(try vmDir.state(), .Stopped)
+    }
+  }
+
   func testRenameRejectsRunningVM() async throws {
     try await withTemporaryTartHome {
       let vmDir = try makeStandaloneVM(named: "vm", diskContents: "vm")
@@ -739,6 +782,13 @@ final class CommandBehaviorTests: XCTestCase {
     try config().save(toURL: vmDir.configURL)
     XCTAssertTrue(FileManager.default.createFile(atPath: vmDir.nvramURL.path, contents: Data()))
     XCTAssertTrue(FileManager.default.createFile(atPath: vmDir.diskURL.path, contents: Data(diskContents.utf8)))
+    return vmDir
+  }
+
+  private func makeSuspendedVM() throws -> VMDirectory {
+    let vmDir = try makeStandaloneVM(named: "vm", diskContents: "disk")
+    try Data().write(to: vmDir.stateURL)
+    XCTAssertEqual(try vmDir.state(), .Suspended)
     return vmDir
   }
 
