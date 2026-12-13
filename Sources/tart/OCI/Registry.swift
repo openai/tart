@@ -405,7 +405,7 @@ class Registry {
     var (channel, response) = try await authAwareRequest(request: request, viaFile: viaFile, doAuth: doAuth)
 
     if doAuth && response.statusCode == HTTPCode.Unauthorized.rawValue {
-      try await auth(response: response)
+      try await auth(response: response, request: request)
       (channel, response) = try await authAwareRequest(request: request, viaFile: viaFile, doAuth: doAuth)
     }
 
@@ -436,7 +436,30 @@ class Registry {
     components.percentEncodedQueryItems = existing + (additions.percentEncodedQueryItems ?? [])
   }
 
-  private func auth(response: HTTPURLResponse) async throws {
+  // The repository scope that a request needs when the registry's challenge
+  // doesn't name one: "pull" for reads and "pull,push" for writes. Returns nil
+  // for requests outside of this registry's repository, such as the "/v2/" ping.
+  static func repositoryScope(namespace: String, baseURL: URL, method: String?, url: URL?) -> String? {
+    guard let url = url,
+          let repositoryURL = URL(string: "\(namespace)/", relativeTo: baseURL) else {
+      return nil
+    }
+
+    let repositoryPath = repositoryURL.absoluteURL.path
+    let path = url.absoluteURL.path
+    guard path == repositoryPath || path.hasPrefix(repositoryPath + "/") else {
+      return nil
+    }
+
+    switch (method ?? HTTPMethod.GET.rawValue).uppercased() {
+    case HTTPMethod.GET.rawValue, HTTPMethod.HEAD.rawValue:
+      return "repository:\(namespace):pull"
+    default:
+      return "repository:\(namespace):pull,push"
+    }
+  }
+
+  private func auth(response: HTTPURLResponse, request: URLRequest) async throws {
     // Process WWW-Authenticate header
     guard let wwwAuthenticateRaw = response.value(forHTTPHeaderField: "WWW-Authenticate") else {
       throw RegistryError.AuthFailed(why: "got HTTP 401, but WWW-Authenticate header is missing")
@@ -472,12 +495,23 @@ class Registry {
     // >[...] using the service and scope values from the WWW-Authenticate header.
     //
     // [1]: https://docs.docker.com/registry/spec/auth/token/
-    let challengeQueryItems: [URLQueryItem] = ["scope", "service"].compactMap { key in
+    var challengeQueryItems: [URLQueryItem] = ["scope", "service"].compactMap { key in
       if let value = wwwAuthenticate.kvs[key] {
         return URLQueryItem(name: key, value: value)
       } else {
         return nil
       }
+    }
+
+    // Some registries, such as Harbor behind certain gateways, omit "scope" from
+    // the challenge. Their token server then issues a token without repository
+    // access, so ask for the access that the original request needs, unless
+    // the realm already carries a scope of its own.
+    let realmHasScope = authenticateURL.queryItems?.contains { $0.name == "scope" } ?? false
+    if wwwAuthenticate.kvs["scope"] == nil && !realmHasScope,
+       let scope = Self.repositoryScope(namespace: namespace, baseURL: baseURL,
+                                        method: request.httpMethod, url: request.url) {
+      challengeQueryItems.append(URLQueryItem(name: "scope", value: scope))
     }
 
     Self.updateQueryItems(challengeQueryItems, in: &authenticateURL, replacingExisting: true)
