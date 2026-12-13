@@ -184,6 +184,48 @@ final class CommandBehaviorTests: XCTestCase {
     }
   }
 
+  func testDirectoryShareNamesAreUniquePerMountTag() throws {
+    try withTemporaryTartHome {
+      _ = try makeStandaloneVM(named: "vm", diskContents: "")
+      let a = try temporaryDirectory().path
+      let b = try temporaryDirectory().path
+
+      func devices(_ shares: String...) throws -> [VZVirtioFileSystemDeviceConfiguration] {
+        let command = try Run.parseAsRoot(["vm"] + shares.map { "--dir=\($0)" }) as! Run
+        var locks: [FileLock] = []
+        return try command.directoryShares(retaining: &locks).map {
+          try XCTUnwrap($0 as? VZVirtioFileSystemDeviceConfiguration)
+        }
+      }
+
+      let defaultTag = VZVirtioFileSystemDeviceConfiguration.macOSGuestAutomountTag
+      XCTAssertThrowsError(try devices("build:\(a)", "build:\(b)")) { error in
+        XCTAssertEqual((error as? ValidationError)?.message, "--dir: duplicate name 'build' for mount tag '\(defaultTag)'")
+      }
+      XCTAssertThrowsError(try devices("build:\(a):ro,tag=ci", "build:\(b):tag=ci")) { error in
+        XCTAssertEqual((error as? ValidationError)?.message, "--dir: duplicate name 'build' for mount tag 'ci'")
+      }
+
+      let separate = try devices("build:\(a):tag=one", "build:\(b):tag=two")
+      XCTAssertEqual(separate.map(\.tag).sorted(), ["one", "two"])
+
+      let grouped = try devices("build:\(a)", "src:\(b)")
+      XCTAssertEqual(grouped.count, 1)
+      let share = try XCTUnwrap(grouped.first?.share as? VZMultipleDirectoryShare)
+      XCTAssertEqual(share.directories.keys.sorted(), ["build", "src"])
+
+      let unnamed = try devices(a)
+      XCTAssertEqual(unnamed.count, 1)
+      XCTAssertTrue(unnamed.first?.share is VZSingleDirectoryShare)
+      XCTAssertThrowsError(try devices(a, "src:\(b)")) { error in
+        XCTAssertEqual(
+          (error as? ValidationError)?.message,
+          "invalid --dir syntax: for multiple directory shares each one of them should be named"
+        )
+      }
+    }
+  }
+
   func testNoUSBAccessoriesDoesNotEnableSuspendable() throws {
     try withTemporaryTartHome {
       let vmDir = try VMStorageLocal().create("no-usb-accessories")
