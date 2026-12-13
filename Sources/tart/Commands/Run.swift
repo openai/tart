@@ -173,7 +173,7 @@ struct Run: AsyncParsableCommand {
 
   Mount tag can be overridden by appending tag property to the directory share (e.g. --dir=\"~/src/build:tag=build\" or --dir=\"~/src/build:ro,tag=build\"). Then it can be mounted via "mount_virtiofs build ~/build" inside guest macOS and "mount -t virtiofs build ~/build" inside guest Linux.
 
-  In case of passing multiple directories per mount tag it is required to prefix them with names e.g. --dir=\"build:~/src/build\" --dir=\"sources:~/src/sources:ro\". These names will be used as directory names under the mounting point inside guests. For the example above it will be "/Volumes/My Shared Files/build" and "/Volumes/My Shared Files/sources" respectively.
+  When sharing multiple directories under the same mount tag, prefix each with a unique name, e.g. --dir=\"build:~/src/build\" --dir=\"sources:~/src/sources:ro\". These names will be used as directory names under the mounting point inside guests. For the example above it will be "/Volumes/My Shared Files/build" and "/Volumes/My Shared Files/sources" respectively.
   """, valueName: "[name:]path[:options]"), completion: .directory)
   var dir: [String] = []
 
@@ -835,9 +835,15 @@ struct Run: AsyncParsableCommand {
     }
 
     var allDirectoryShares: [DirectoryShare] = []
+    var namesByTag: [String: Swift.Set<String>] = [:]
 
     for rawDir in dir {
-      allDirectoryShares.append(try DirectoryShare(parseFrom: rawDir))
+      let share = try DirectoryShare(parseFrom: rawDir)
+      if let name = share.name, !namesByTag[share.mountTag, default: []].insert(name).inserted {
+        throw ValidationError("--dir: duplicate name '\(name)' for mount tag '\(share.mountTag)'")
+      }
+
+      allDirectoryShares.append(share)
     }
 
     return try Dictionary(grouping: allDirectoryShares, by: {$0.mountTag}).map { mountTag, directoryShares in
