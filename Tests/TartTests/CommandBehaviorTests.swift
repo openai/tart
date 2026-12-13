@@ -224,6 +224,33 @@ final class CommandBehaviorTests: XCTestCase {
     XCTAssertNoThrow(try Create.parse(["vm", "--linux"]))
   }
 
+  func testCreateRejectsLinuxWithFromIPSW() {
+    for arguments in [
+      ["vm", "--linux", "--from-ipsw", "missing.ipsw"],
+      ["vm", "--from-ipsw", "latest", "--linux"],
+    ] {
+      XCTAssertThrowsError(try Create.parse(arguments), "\(arguments)") { error in
+        XCTAssertEqual(Create.message(for: error), "--linux and --from-ipsw are mutually exclusive")
+      }
+    }
+  }
+
+  func testCreateRequiresOperatingSystem() {
+    XCTAssertThrowsError(try Create.parse(["vm"])) { error in
+      XCTAssertEqual(Create.message(for: error), "Please specify either a --from-ipsw or --linux option!")
+    }
+  }
+
+  func testCreateWithFromIPSW() {
+    #if arch(arm64)
+      XCTAssertNoThrow(try Create.parse(["vm", "--from-ipsw", "latest"]))
+    #elseif arch(x86_64)
+      XCTAssertThrowsError(try Create.parse(["vm", "--from-ipsw", "latest"])) { error in
+        XCTAssertEqual(Create.message(for: error), "Only Linux VMs are supported on Intel!")
+      }
+    #endif
+  }
+
   func testSetRejectsInvalidArguments() {
     XCTAssertThrowsError(try Set.parse(["org/vm", "--cpu", "4"]))
     XCTAssertThrowsError(try Set.parse(["vm", "--cpu", "0"]))
