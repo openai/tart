@@ -17,6 +17,7 @@ struct Root: AsyncParsableCommand {
       Set.self,
       Get.self,
       List.self,
+      Serve.self,
       Login.self,
       Logout.self,
       IP.self,

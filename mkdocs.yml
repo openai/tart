@@ -93,6 +93,7 @@ nav:
   - "Home": index.md
   - "Quick Start": quick-start.md
   - "Integrations":
+      - "Local API and MCP": integrations/local-api.md
       - "Self-hosted CI": integrations/cirrus-cli.md
       - "GitHub Actions": https://cirrus-runners.app/
       - "GitLab Runner": integrations/gitlab-runner.md
