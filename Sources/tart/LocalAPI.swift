@@ -12,7 +12,7 @@ actor LocalAPI {
     self.executable = executable
   }
 
-  func handle(_ method: HTTPMethod, _ uri: String, _ body: Data) -> Response {
+  func handle(_ method: NIOHTTP1.HTTPMethod, _ uri: String, _ body: Data) -> Response {
     switch (method, uri) {
     case (.GET, "/v1/status"):
       return (.ok, ["version": CI.version, "processors": ProcessInfo.processInfo.activeProcessorCount,
