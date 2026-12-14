@@ -17,6 +17,7 @@ struct Root: AsyncParsableCommand {
       Set.self,
       Get.self,
       List.self,
+      Serve.self,
       Login.self,
       Logout.self,
       IP.self,
@@ -72,6 +73,13 @@ struct Root: AsyncParsableCommand {
         runOnMainThread(mainThreadCommand)
       }
     } else {
+      // Supervisors stop serve with SIGTERM. Let it unlink its socket on exit.
+      var signals = [SIGINT]
+      if command is Serve {
+        signal(SIGTERM, SIG_IGN)
+        signals.append(SIGTERM)
+      }
+
       // Every other command is asynchronous and doesn't touch the main thread, so
       // drive it from a detached task and let the Dispatch main queue keep the
       // process alive until the command exits.
@@ -79,14 +87,15 @@ struct Root: AsyncParsableCommand {
         await runInBackground(command)
       }
 
-      // Handle cancellation by Ctrl+C ourselves
-      let sigintSrc = DispatchSource.makeSignalSource(signal: SIGINT)
-      sigintSrc.setEventHandler {
-        task.cancel()
+      let sources = signals.map { signo in
+        let source = DispatchSource.makeSignalSource(signal: signo)
+        source.setEventHandler { task.cancel() }
+        source.activate()
+        return source
       }
-      sigintSrc.activate()
-
-      dispatchMain()
+      withExtendedLifetime(sources) {
+        dispatchMain()
+      }
     }
   }
 
