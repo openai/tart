@@ -32,7 +32,7 @@ Other actions are `create` (empty Linux VM), `run` (headless), `stop`, and
 4 KiB. The service tracks 16 concurrent operations with an extra slot for
 stop and retains the last 128 completions in memory.
 
-Ctrl+C closes the listener and discards operation history. It does not
+Ctrl+C or SIGTERM closes the listener and discards operation history. It does not
 stop VMs. Use `tart list` and `tart stop` to manage them after shutdown.
 
 ## Read-only MCP example
