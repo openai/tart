@@ -12,6 +12,36 @@ fileprivate struct VMInfo: Encodable {
   let State: String
 }
 
+// JSON output also carries the VM configuration, using the same field names
+// and units as "tart get --format json". The text table keeps its columns.
+fileprivate struct VMInfoWithConfig: Encodable {
+  let info: VMInfo
+  let OS: OS?
+  let CPU: Int?
+  let Memory: UInt64?
+
+  enum CodingKeys: String, CodingKey {
+    case OS, CPU, Memory
+  }
+
+  init(_ info: VMInfo, _ vmConfig: VMConfig?) {
+    self.info = info
+    self.OS = vmConfig?.os
+    self.CPU = vmConfig?.cpuCount
+    self.Memory = vmConfig.map { $0.memorySize / 1024 / 1024 }
+  }
+
+  func encode(to encoder: Encoder) throws {
+    try info.encode(to: encoder)
+
+    // Encode explicit nulls for an unreadable config, like "Disk" does.
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(OS, forKey: .OS)
+    try container.encode(CPU, forKey: .CPU)
+    try container.encode(Memory, forKey: .Memory)
+  }
+}
+
 struct List: AsyncParsableCommand {
   static var configuration = CommandConfiguration(abstract: "List created VMs")
 
@@ -44,12 +74,12 @@ struct List: AsyncParsableCommand {
       return
     }
 
-    var infos: [VMInfo] = []
+    var entries: [(info: VMInfo, vmDir: VMDirectory)] = []
 
     if source == nil || source == "local" {
-      infos += sortedInfos(try VMStorageLocal().list().compactMap { (name, vmDir) -> VMInfo? in
+      entries += sortedEntries(try VMStorageLocal().list().compactMap { (name, vmDir) -> (info: VMInfo, vmDir: VMDirectory)? in
         do {
-          return try VMInfo(
+          return (try VMInfo(
             Source: "local",
             Name: name,
             // ASIF capacity lookup can fail while a running VM holds the disk open.
@@ -58,7 +88,7 @@ struct List: AsyncParsableCommand {
             Accessed: formatAccessDate(try vmDir.accessDate()),
             Running: vmDir.running(),
             State: vmDir.state().rawValue
-          )
+          ), vmDir)
         } catch {
           // A VM can disappear after storage enumeration when another process deletes it.
           if error.isFileNotFound() {
@@ -70,9 +100,9 @@ struct List: AsyncParsableCommand {
     }
 
     if source == nil || source == "oci" {
-      infos += sortedInfos(try VMStorageOCI().list().compactMap { (name, vmDir, _) -> VMInfo? in
+      entries += sortedEntries(try VMStorageOCI().list().compactMap { (name, vmDir, _) -> (info: VMInfo, vmDir: VMDirectory)? in
         do {
-          return try VMInfo(
+          return (try VMInfo(
             Source: "OCI",
             Name: name,
             Disk: HumanReadableByteCount(try? vmDir.diskSizeBytes()) { $0 / 1000 / 1000 / 1000 },
@@ -80,7 +110,7 @@ struct List: AsyncParsableCommand {
             Accessed: formatAccessDate(try vmDir.accessDate()),
             Running: vmDir.running(),
             State: vmDir.state().rawValue
-          )
+          ), vmDir)
         } catch {
           // A VM can disappear after storage enumeration when another process deletes it.
           if error.isFileNotFound() {
@@ -91,7 +121,15 @@ struct List: AsyncParsableCommand {
       })
     }
 
-    print(format.renderList(infos))
+    switch format {
+    case .text:
+      print(format.renderList(entries.map { $0.info }))
+    case .json:
+      // A VM whose config can't be read is still listed, with null OS, CPU and Memory.
+      print(format.renderList(entries.map { entry in
+        VMInfoWithConfig(entry.info, try? VMConfig(fromURL: entry.vmDir.configURL))
+      }))
+    }
   }
 
   private func names() throws -> [String] {
@@ -108,8 +146,8 @@ struct List: AsyncParsableCommand {
     return names
   }
 
-  private func sortedInfos(_ infos: [VMInfo]) -> [VMInfo] {
-    infos.sorted(by: { left, right in left.Name < right.Name })
+  private func sortedEntries(_ entries: [(info: VMInfo, vmDir: VMDirectory)]) -> [(info: VMInfo, vmDir: VMDirectory)] {
+    entries.sorted(by: { left, right in left.info.Name < right.info.Name })
   }
 
   private func formatAccessDate(_ accessDate: Date) -> String {

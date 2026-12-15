@@ -56,6 +56,54 @@ final class CommandBehaviorTests: XCTestCase {
     }
   }
 
+  func testListJSONIncludesVMConfiguration() async throws {
+    try await withTemporaryTartHome {
+      let local = try VMStorageLocal()
+      let oci = try VMStorageOCI()
+      for name in ["configured", "unreadable"] {
+        let remoteName = try RemoteName("example.com/org/\(name):latest")
+        for vmDir in [try local.create(name), try oci.create(remoteName)] {
+          try config().save(toURL: vmDir.configURL)
+          XCTAssertTrue(FileManager.default.createFile(atPath: vmDir.nvramURL.path, contents: Data()))
+          XCTAssertTrue(FileManager.default.createFile(atPath: vmDir.diskURL.path, contents: Data()))
+          if name == "unreadable" {
+            try Data("not a VM config".utf8).write(to: vmDir.configURL)
+          }
+        }
+      }
+
+      let json = try await commandOutput(List.self, ["--format", "json"])
+      let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]])
+      XCTAssertEqual(rows.count, 4)
+      for row in rows {
+        let name = try XCTUnwrap(row["Name"] as? String)
+        if name.contains("unreadable") {
+          // A VM whose config can't be read is still listed.
+          XCTAssertTrue(row["OS"] is NSNull)
+          XCTAssertTrue(row["CPU"] is NSNull)
+          XCTAssertTrue(row["Memory"] is NSNull)
+        } else {
+          XCTAssertEqual(row["OS"] as? String, "linux")
+          XCTAssertEqual(row["CPU"] as? Int, 2)
+          XCTAssertEqual(row["Memory"] as? Int, 512)
+        }
+      }
+
+      // The values match "tart get --format json" for the same VM.
+      let getJSON = try await commandOutput(Get.self, ["configured", "--format", "json"])
+      let info = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(getJSON.utf8)) as? [String: Any])
+      let row = try XCTUnwrap(rows.first { $0["Name"] as? String == "configured" })
+      XCTAssertEqual(row["OS"] as? String, info["OS"] as? String)
+      XCTAssertEqual(row["CPU"] as? Int, info["CPU"] as? Int)
+      XCTAssertEqual(row["Memory"] as? Int, info["Memory"] as? Int)
+
+      // The text table keeps its existing columns.
+      let text = try await commandOutput(List.self, [])
+      let header = text.split(separator: "\n").first?.split(separator: " ").map(String.init)
+      XCTAssertEqual(header, ["Source", "Name", "Disk", "Size", "Accessed", "State"])
+    }
+  }
+
   func testQuietListDoesNotProbeDisks() async throws {
     try await withTemporaryTartHome {
       let markerURL = try temporaryDirectory().appendingPathComponent("diskutil-called")
