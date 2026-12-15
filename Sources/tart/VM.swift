@@ -276,18 +276,27 @@ class VM: NSObject, VZVirtualMachineDelegate, ObservableObject {
     do {
       try await sema.waitUnlessCancelled()
     } catch is CancellationError {
-      // Triggered by "tart stop", Ctrl+C, or closing the
+      // Triggered by "tart stop", "tart suspend", Ctrl+C, or closing the
       // VM window, so shut down the VM gracefully below.
     }
 
     if Task.isCancelled {
-      if (self.virtualMachine.state == VZVirtualMachine.State.running) {
-        print("Stopping VM...")
-        try await stop()
-      }
+      try await stopIfNeeded()
     }
 
     try await network.stop()
+  }
+
+  static func shouldStopOnCancellation(for state: VZVirtualMachine.State) -> Bool {
+    state == .running || state == .paused
+  }
+
+  @MainActor
+  private func stopIfNeeded() async throws {
+    if Self.shouldStopOnCancellation(for: self.virtualMachine.state) {
+      print("Stopping VM...")
+      try await stop()
+    }
   }
 
   @MainActor
