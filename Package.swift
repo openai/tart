@@ -24,6 +24,11 @@ let package = Package(
     .package(url: "https://github.com/fumoboy007/swift-retry", from: "0.2.3"),
     .package(url: "https://github.com/jozefizso/swift-xattr", from: "3.0.0"),
     .package(url: "https://github.com/grpc/grpc-swift.git", .upToNextMajor(from: "1.27.0")),
+    // Only here to keep swift-nio-http2 below 1.46.0, which closes a connection after more than 200
+    // PING, SETTINGS, PRIORITY, ALTSVC and ORIGIN frames in 30 seconds (apple/swift-nio-http2#561).
+    // The guest agent's gRPC server sends a flow control PING for each round trip of incoming data,
+    // so "tart exec -i" with a large input hits that limit, and grpc-swift 1.x offers no way to raise it.
+    .package(url: "https://github.com/apple/swift-nio-http2.git", .upToNextMinor(from: "1.45.0")),
     .package(url: "https://buf.build/gen/swift/git/1.27.1-20260114140118-bd09c26a260f.1/cirruslabs_tart-guest-agent_grpc_swift.git", branch: "main"),
     .package(url: "https://github.com/open-telemetry/opentelemetry-swift", branch: "main"),
     .package(url: "https://github.com/open-telemetry/opentelemetry-swift-core", from: "2.3.0"),
@@ -44,6 +49,7 @@ let package = Package(
       .product(name: "DMRetry", package: "swift-retry"),
       .product(name: "XAttr", package: "swift-xattr"),
       .product(name: "GRPC", package: "grpc-swift"),
+      .product(name: "NIOHTTP2", package: "swift-nio-http2"), // see the swift-nio-http2 dependency above
       .product(name: "Cirruslabs_TartGuestAgent_Grpc_Swift", package: "cirruslabs_tart-guest-agent_grpc_swift"),
       .product(name: "OpenTelemetryApi", package: "opentelemetry-swift-core"),
       .product(name: "OpenTelemetrySdk", package: "opentelemetry-swift-core"),
