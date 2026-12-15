@@ -78,9 +78,11 @@ struct IPSWDownloader {
 
     var partial = (try? Data(contentsOf: metadataURL)).flatMap { try? JSONDecoder().decode(Partial.self, from: $0) }
     var offset = (try? fileLength(partialURL)) ?? 0
-    if offset > 0 && (partial == nil || partial?.validator != headValidator ||
+    if offset == 0 {
+      partial = nil
+    } else if partial == nil || partial?.validator != headValidator ||
       (headLength != nil && partial?.length != headLength) ||
-      (headDigest != nil && partial?.digest != headDigest) || offset > (partial?.length ?? 0)) {
+      (headDigest != nil && partial?.digest != headDigest) || offset > (partial?.length ?? 0) {
       try discard(partialURL, metadataURL)
       partial = nil
       offset = 0
@@ -143,6 +145,10 @@ struct IPSWDownloader {
         }
         partial = Partial(validator: validator, length: length, digest: responseDigest)
         try JSONEncoder().encode(partial).write(to: metadataURL, options: .atomic)
+      } else if let partial, partial.digest == nil, let responseDigest {
+        // Keep a digest first seen during a resume even if the stream is interrupted again.
+        let updatedPartial = Partial(validator: partial.validator, length: length, digest: responseDigest)
+        try JSONEncoder().encode(updatedPartial).write(to: metadataURL, options: .atomic)
       }
 
       let digest = try await write(channel, to: partialURL, offset: offset, length: length)

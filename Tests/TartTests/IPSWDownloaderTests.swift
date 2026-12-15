@@ -50,6 +50,63 @@ final class IPSWDownloaderTests: XCTestCase {
     try await checkRecordedDigest(responseDigest: Digest.hash(body), corrupt: false)
   }
 
+  func testInterruptedResumeRecordsNewDigest() async throws {
+    let cacheURL = try temporaryCache()
+    defer { try? FileManager.default.removeItem(at: cacheURL) }
+    let transport = StubTransport(url: remoteURL)
+    let downloader = IPSWDownloader(cacheURL: cacheURL, maxAttempts: 1, fetch: transport.fetch)
+    let validator = "\"v1\""
+    let digest = Digest.hash(body)
+    transport.replies = [
+      head(etag: validator),
+      get(etag: validator, chunks: [body.prefix(6)], error: URLError(.networkConnectionLost)),
+    ]
+    await expectInterrupted(downloader, cacheURL: cacheURL)
+
+    transport.replies = [
+      head(etag: validator),
+      get(status: 206, etag: validator, length: 6, range: "bytes 6-11/12", digest: digest,
+          chunks: [body[6..<9]], error: URLError(.networkConnectionLost)),
+    ]
+    await expectInterrupted(downloader, cacheURL: cacheURL, expectedBytes: 9)
+    XCTAssertEqual(transport.requests.last?.value(forHTTPHeaderField: "Range"), "bytes=6-")
+    let files = try FileManager.default.contentsOfDirectory(at: cacheURL, includingPropertiesForKeys: nil)
+    let metadataURL = try XCTUnwrap(files.first { $0.lastPathComponent.hasSuffix(".partial.json") })
+    let metadata = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: metadataURL)) as? [String: Any])
+    XCTAssertEqual(metadata["digest"] as? String, digest)
+
+    transport.replies = [
+      head(etag: validator),
+      get(status: 206, etag: validator, length: 3, range: "bytes 9-11/12", chunks: [body.suffix(3)]),
+    ]
+    let result = try await downloader.download(remoteURL)
+    XCTAssertEqual(transport.requests.last?.value(forHTTPHeaderField: "Range"), "bytes=9-")
+    XCTAssertEqual(try Data(contentsOf: result), body)
+  }
+
+  func testEmptyPartialAcceptsReplacementDigest() async throws {
+    let cacheURL = try temporaryCache()
+    defer { try? FileManager.default.removeItem(at: cacheURL) }
+    let transport = StubTransport(url: remoteURL)
+    let downloader = IPSWDownloader(cacheURL: cacheURL, maxAttempts: 1, fetch: transport.fetch)
+    transport.replies = [
+      head(etag: "\"v1\""),
+      get(etag: "\"v1\"", digest: Digest.hash(Data("first image!".utf8)),
+          chunks: [], error: URLError(.networkConnectionLost)),
+    ]
+    await expectInterrupted(downloader, cacheURL: cacheURL, expectedBytes: 0)
+
+    let digest = Digest.hash(body)
+    transport.replies = [
+      head(etag: "\"v2\""),
+      get(etag: "\"v2\"", digest: digest, chunks: [body]),
+    ]
+    let result = try await downloader.download(remoteURL)
+    XCTAssertNil(transport.requests.last?.value(forHTTPHeaderField: "Range"))
+    XCTAssertEqual(try Data(contentsOf: result), body)
+    XCTAssertEqual(result.lastPathComponent, digest + ".ipsw")
+  }
+
   private func checkRecordedDigest(responseDigest: String?, corrupt: Bool) async throws {
     let cacheURL = try temporaryCache()
     defer { try? FileManager.default.removeItem(at: cacheURL) }
@@ -216,7 +273,7 @@ final class IPSWDownloaderTests: XCTestCase {
     return cacheURL
   }
 
-  private func expectInterrupted(_ downloader: IPSWDownloader, cacheURL: URL) async {
+  private func expectInterrupted(_ downloader: IPSWDownloader, cacheURL: URL, expectedBytes: Int = 6) async {
     do {
       _ = try await downloader.download(remoteURL)
       XCTFail("The interrupted transfer should fail")
@@ -231,7 +288,7 @@ final class IPSWDownloaderTests: XCTestCase {
                                                                  includingPropertiesForKeys: [.fileSizeKey])
         .filter { $0.lastPathComponent.hasSuffix(".partial") }
       XCTAssertEqual(partials.count, 1)
-      XCTAssertEqual(try partials.first?.resourceValues(forKeys: [.fileSizeKey]).fileSize, 6)
+      XCTAssertEqual(try partials.first?.resourceValues(forKeys: [.fileSizeKey]).fileSize, expectedBytes)
     } catch {
       XCTFail("Could not inspect partial download: \(error)")
     }
