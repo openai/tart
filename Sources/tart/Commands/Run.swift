@@ -576,6 +576,14 @@ struct Run: AsyncParsableCommand {
       throw RuntimeError.VMAlreadyRunning("VM \"\(name)\" is already running!")
     }
 
+    // A VM that was SIGKILLed leaves the previous run's VNC connection file
+    // behind. This deletion happens under the storage lock (and after the PID
+    // lock above, so a concurrent "tart run" that fails to acquire it never
+    // removes the file of the run that owns it), which is the same lock that
+    // "tart vnc-url" takes to read the file, ensuring polls of a restarting VM
+    // never see the stale document.
+    try? FileManager.default.removeItem(at: vmDir.vnclocFile)
+
     // now VM state will return "running" so we can unlock
     try storageLock.unlock()
 
@@ -632,6 +640,9 @@ struct Run: AsyncParsableCommand {
         if let vncImpl = vncImpl {
           let vncURL = try await vncImpl.waitForURL(netBridged: !netBridged.isEmpty)
 
+          // The .vncloc format is just a plist with a URL/string key-value pair
+          try? vmDir.writeVNCURL(vncURL)
+
           if noGraphics || ProcessInfo.processInfo.environment["CI"] != nil {
             print("VNC server is running at \(vncURL)")
           } else {
@@ -660,6 +671,7 @@ struct Run: AsyncParsableCommand {
 
         if let vncImpl = vncImpl {
           try vncImpl.stop()
+          try? FileManager.default.removeItem(at: vmDir.vnclocFile)
         }
 
         OTel.shared.flush()

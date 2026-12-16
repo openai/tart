@@ -103,6 +103,42 @@ ssh admin@$(tart ip tahoe-base)
     sshpass -p admin ssh -o "StrictHostKeyChecking no" -o "UserKnownHostsFile=/dev/null" admin@$(tart ip tahoe-base) < script.sh
     ```
 
+## VNC access
+
+A VM can be run headless with its display made available over VNC, either via the Screen Sharing server built into a macOS guest (Apple Silicon only):
+
+```bash
+tart run --no-graphics --vnc tahoe-base
+```
+
+or via Tart's own experimental VNC server:
+
+```bash
+tart run --no-graphics --vnc-experimental tahoe-base
+```
+
+Later, or from another terminal, get that VNC connection string like this:
+
+```bash
+tart vnc-url tahoe-base
+vnc://:abandon-ability-able-about@127.0.0.1:55352
+```
+
+The `--vnc-experimental` connection string includes an automatically generated passphrase, while the `--vnc` one points at the guest's own address (e.g. `vnc://192.168.64.7`) and requires Screen Sharing to be enabled inside the guest.
+
+The same connection is also saved as a [`.vncloc`](https://sixcolors.com/post/2024/11/quick-tip-one-touch-screen-sharing/) document that opens directly in Screen Sharing:
+
+```bash
+open ~/.tart/vms/tahoe-base/vnc.vncloc
+```
+
+!!! tip "Waiting for a VM to boot"
+    The connection string becomes available shortly after the VM starts, which, with `--vnc`, means after the guest has obtained an IP address. Use the `--wait` argument to wait for it:
+
+    ```bash
+    tart vnc-url tahoe-base --wait 120
+    ```
+
 ## Creating VM images
 
 Tart supports macOS and Linux virtual machines. All commands like `run` and `pull` work the same way regardless of the underlying OS a particular VM image has.

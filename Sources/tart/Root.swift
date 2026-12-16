@@ -20,6 +20,7 @@ struct Root: AsyncParsableCommand {
       Login.self,
       Logout.self,
       IP.self,
+      VNCURL.self,
       Exec.self,
       Pull.self,
       Push.self,
