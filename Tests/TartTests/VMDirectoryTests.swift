@@ -61,6 +61,33 @@ final class VMDirectoryTests: XCTestCase {
     XCTAssertEqual((propertyList as? [String: Any])?["URL"] as? String, "vnc://192.168.64.3")
   }
 
+  func testWriteVNCURLStampsWriterAsOwner() throws {
+    let vmDir = try temporaryVMDirectory()
+
+    try vmDir.writeVNCURL(URL(string: "vnc://192.168.64.2")!)
+
+    // The document must carry the writing process's identity so that
+    // "tart vnc-url" can match it against the VM's PID lock holder
+    let connection = try vmDir.readVNCConnection()
+    XCTAssertEqual(connection.url, "vnc://192.168.64.2")
+    XCTAssertEqual(connection.owner, ProcessIdentity.currentProcess())
+  }
+
+  func testReadVNCConnectionRejectsDocumentWithoutOwner() throws {
+    let vmDir = try temporaryVMDirectory()
+
+    // Connection documents without the stamping run's owner are treated as
+    // corrupted: "tart run" always writes it
+    let ownerlessDocument = try PropertyListSerialization.data(
+      fromPropertyList: ["URL": "vnc://192.168.64.2"],
+      format: .xml,
+      options: 0
+    )
+    try ownerlessDocument.write(to: vmDir.vnclocFile)
+
+    XCTAssertThrowsError(try vmDir.readVNCConnection())
+  }
+
   func testExportToArchiveExcludesVNCConnectionFiles() throws {
     let vmDir = try temporaryVMDirectory()
     try touch(vmDir.configURL)

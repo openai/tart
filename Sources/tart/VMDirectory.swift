@@ -49,8 +49,20 @@ struct VMDirectory: Prunable {
   ///
   /// The document is created with owner-only (0600) permissions since the
   /// --vnc-experimental connection string embeds a VNC passphrase.
+  ///
+  /// The calling process ("tart run") is stamped as the document's owner so
+  /// that readers can tell it apart from documents left behind by a dead run:
+  /// the VM's PID lock can legitimately be held by other commands (e.g.
+  /// "tart push" while hashing and uploading disk layers), and a stale port
+  /// and passphrase mean nothing to them.
   func writeVNCURL(_ vncURL: URL) throws {
-    let data = try PropertyListSerialization.data(fromPropertyList: ["URL": vncURL.absoluteString], format: .xml, options: 0)
+    var propertyList: [String: Any] = ["URL": vncURL.absoluteString]
+
+    let owner = ProcessIdentity.currentProcess()
+    propertyList["OwnerPID"] = Int(owner.pid)
+    propertyList["OwnerStartTime"] = [owner.startTime.tv_sec, Int(owner.startTime.tv_usec)]
+
+    let data = try PropertyListSerialization.data(fromPropertyList: propertyList, format: .xml, options: 0)
 
     let temporaryURL = vnclocTemporaryFile
     try? FileManager.default.removeItem(at: temporaryURL)
@@ -69,14 +81,28 @@ struct VMDirectory: Prunable {
     }
   }
 
-  func readVNCURL() throws -> String {
-    if let data = try? Data(contentsOf: vnclocFile),
-       let propertyList = try? PropertyListSerialization.propertyList(from: data, format: nil),
-       let vncURL = (propertyList as? [String: Any])?["URL"] as? String {
-      return vncURL
-    } else {
+  /// A parsed .vncloc connection document.
+  struct VNCConnection {
+    let url: String
+    /// The "tart run" process that wrote the document.
+    let owner: ProcessIdentity
+  }
+
+  func readVNCConnection() throws -> VNCConnection {
+    guard let data = try? Data(contentsOf: vnclocFile),
+          let propertyList = try? PropertyListSerialization.propertyList(from: data, format: nil),
+          let dictionary = propertyList as? [String: Any],
+          let vncURL = dictionary["URL"] as? String,
+          let ownerPID = dictionary["OwnerPID"] as? Int,
+          let ownerStartTime = dictionary["OwnerStartTime"] as? [Int],
+          ownerStartTime.count == 2 else {
       throw RuntimeError.VMMissingFiles("VM is missing vncloc file, it is corrupted, or you lack permission to read it")
     }
+
+    return VNCConnection(
+      url: vncURL,
+      owner: ProcessIdentity(pid: pid_t(ownerPID), startTime: timeval(tv_sec: ownerStartTime[0], tv_usec: Int32(truncatingIfNeeded: ownerStartTime[1])))
+    )
   }
 
   var explicitlyPulledMark: URL {
