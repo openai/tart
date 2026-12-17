@@ -13,7 +13,7 @@ fileprivate struct VMInfo: Encodable {
 }
 
 struct List: AsyncParsableCommand {
-  static var configuration = CommandConfiguration(abstract: "List created VMs")
+  static var configuration = CommandConfiguration(commandName: "list", abstract: "List created VMs", aliases: ["ls"])
 
   @Option(help: ArgumentHelp("Only display VMs from the specified source (e.g. --source local, --source oci)."))
   var source: String?
