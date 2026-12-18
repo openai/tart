@@ -19,8 +19,7 @@ final class ExecResize: @unchecked Sendable {
     source.setEventHandler { [self] in
       source.suspend()
       suspended = true
-      do {
-        let (width, height) = try size()
+      if let (width, height) = try? size() {
         send(Int(width), Int(height)).whenComplete { result in
           self.queue.async {
             if case .failure(let error) = result { onError(error) }
@@ -30,8 +29,7 @@ final class ExecResize: @unchecked Sendable {
             }
           }
         }
-      } catch {
-        onError(error)
+      } else {
         suspended = false
         source.resume()
       }

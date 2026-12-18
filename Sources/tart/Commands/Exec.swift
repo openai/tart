@@ -106,7 +106,7 @@ struct Exec: AsyncParsableCommand {
         let subchannel = try await execCall.subchannel.get()
         try await output.configure(subchannel)
 
-        let initialSize = try tty ? terminalSize() : nil
+        let initialSize = tty ? try? terminalSize() : nil
         try await execCall.sendMessage(.with {
           $0.type = .command(.with {
             $0.name = command[0]

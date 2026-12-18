@@ -56,6 +56,40 @@ final class CommandBehaviorTests: XCTestCase {
     }
   }
 
+  func testQuietListDoesNotProbeDisks() async throws {
+    try await withTemporaryTartHome {
+      let markerURL = try temporaryDirectory().appendingPathComponent("diskutil-called")
+      let previousPath = try installUnavailableDiskutil(beforeFailure: "/usr/bin/touch \"\(markerURL.path)\"")
+      defer { restoreEnvironment("PATH", to: previousPath) }
+
+      let digest = "sha256:" + String(repeating: "a", count: 64)
+      for name in ["b-asif", "a-asif"] {
+        let remoteName = try RemoteName("example.com/org/\(name)@\(digest)")
+        for vmDir in [try VMStorageLocal().create(name), try VMStorageOCI().create(remoteName)] {
+          var vmConfig = config()
+          vmConfig.diskFormat = .asif
+          try vmConfig.save(toURL: vmDir.configURL)
+          XCTAssertTrue(FileManager.default.createFile(atPath: vmDir.nvramURL.path, contents: Data()))
+          XCTAssertTrue(FileManager.default.createFile(atPath: vmDir.diskURL.path, contents: Data()))
+        }
+      }
+
+      let localNames = ["a-asif", "b-asif"]
+      let ociNames = ["example.com/org/a-asif@\(digest)", "example.com/org/b-asif@\(digest)"]
+      let cases: [([String], [String])] = [
+        ([], localNames + ociNames),
+        (["--source", "local"], localNames),
+        (["--source", "oci"], ociNames),
+      ]
+      for (sourceArguments, expectedNames) in cases {
+        let output = try await commandOutput(List.self, sourceArguments + ["--quiet"])
+        XCTAssertEqual(output.split(separator: "\n").map(String.init), expectedNames)
+      }
+
+      XCTAssertFalse(FileManager.default.fileExists(atPath: markerURL.path))
+    }
+  }
+
   func testListSkipsLocalVMsDeletedDuringMetadataLookup() async throws {
     try await assertListSurvivesDeletion(sourceArguments: ["--source", "local"])
   }
@@ -144,6 +178,12 @@ final class CommandBehaviorTests: XCTestCase {
     }
   }
 
+  func testRunRejectsSerialWithSerialPath() {
+    XCTAssertThrowsError(try Run.parse(["vm", "--serial", "--serial-path", "/dev/null"])) { error in
+      XCTAssertEqual(Run.message(for: error), "--serial and --serial-path are mutually exclusive")
+    }
+  }
+
   func testNoUSBAccessoriesDoesNotEnableSuspendable() throws {
     try withTemporaryTartHome {
       let vmDir = try VMStorageLocal().create("no-usb-accessories")
@@ -166,9 +206,66 @@ final class CommandBehaviorTests: XCTestCase {
     XCTAssertNoThrow(try Push.parse(["vm", "example.com/org/vm:latest", "--chunk-size", "0"]))
   }
 
+  func testResolveIPWithoutWaitReturnsAfterOneAttempt() async throws {
+    let startedAt = Date()
+    let ip = try await IP.resolveIP(MACAddress(fromString: "00:00:00:00:00:00")!, resolutionStrategy: .dhcp)
+
+    XCTAssertNil(ip)
+    XCTAssertLessThan(Date().timeIntervalSince(startedAt), 1)
+  }
+
+  func testLoginRejectsImproperlyFormattedHostWithoutValidation() {
+    XCTAssertThrowsError(try Login.parse(["--no-validate", "https://ghcr.io"]))
+    XCTAssertNoThrow(try Login.parse(["--no-validate", "ghcr.io"]))
+  }
+
   func testCreateRejectsRemoteName() {
     XCTAssertThrowsError(try Create.parse(["org/vm", "--linux"]))
     XCTAssertNoThrow(try Create.parse(["vm", "--linux"]))
+  }
+
+  func testSetRejectsInvalidArguments() {
+    XCTAssertThrowsError(try Set.parse(["org/vm", "--cpu", "4"]))
+    XCTAssertThrowsError(try Set.parse(["vm", "--cpu", "0"]))
+    XCTAssertThrowsError(try Set.parse(["vm", "--memory", "0"]))
+    XCTAssertThrowsError(try Set.parse(["vm", "--disk-size", "0"]))
+    XCTAssertThrowsError(try Set.parse(["vm", "--random-mac", "--mac", "00:11:22:33:44:55"]))
+    XCTAssertNoThrow(try Set.parse(["vm", "--cpu", "4"]))
+  }
+
+  func testValidateLocalName() {
+    XCTAssertThrowsError(try validateLocalName("org/vm"))
+    XCTAssertThrowsError(try validateLocalName("ghcr.io/org/vm", argument: "<new-name>"))
+    XCTAssertNoThrow(try validateLocalName("vm"))
+  }
+
+  func testValidateGreaterThanZero() {
+    XCTAssertThrowsError(try validateGreaterThanZero(0 as UInt16?, option: "cpu"))
+    XCTAssertNoThrow(try validateGreaterThanZero(4 as UInt16?, option: "cpu"))
+    XCTAssertNoThrow(try validateGreaterThanZero(nil as UInt16?, option: "cpu"))
+  }
+
+  func testVsockSocketPortsParseAndValidate() throws {
+    try withTemporaryTartHome {
+      let vmDir = try VMStorageLocal().create("vsock")
+      try config().save(toURL: vmDir.configURL)
+      XCTAssertTrue(FileManager.default.createFile(atPath: vmDir.nvramURL.path, contents: Data()))
+      XCTAssertTrue(FileManager.default.createFile(atPath: vmDir.diskURL.path, contents: Data()))
+
+      let command = try Run.parseAsRoot([
+        "vsock", "--net-softnet-block=10.0.0.0/8", "--vsock-socket", "4000", "--vsock-socket=4001",
+      ]) as! Run
+      XCTAssertEqual(command.vsockSocket, [4000, 4001])
+      XCTAssertTrue(command.netSoftnet)
+      XCTAssertEqual(vmDir.vsockSocketURL(port: 4000).lastPathComponent, "vsock-4000.sock")
+      XCTAssertEqual(vmDir.vsockSocketURL(port: 4000).deletingLastPathComponent().standardizedFileURL,
+                     vmDir.baseURL.standardizedFileURL)
+
+      for invalid in [["0"], ["8080"], ["4000", "4000"]] {
+        XCTAssertThrowsError(try Run.parseAsRoot(["vsock"] + invalid.flatMap { ["--vsock-socket", $0] }),
+                             "\(invalid) should be refused")
+      }
+    }
   }
 
   func testStandaloneDeleteDoesNotInitializeContentStore() throws {
@@ -212,6 +309,17 @@ final class CommandBehaviorTests: XCTestCase {
     }
   }
 
+  func testFQNReportsMissingRemoteImage() async throws {
+    try await withTemporaryTartHome {
+      do {
+        try await FQN.parse(["example.com/org/vm:latest"]).run()
+        XCTFail("expected a remote image that isn't cached to be reported as missing")
+      } catch let error as RuntimeError {
+        XCTAssertEqual(error.description, "the specified VM \"example.com/org/vm:latest\" does not exist")
+      }
+    }
+  }
+
   func testClonePruneLimitFromEnvironment() throws {
     let key = "TART_CLONE_PRUNE_LIMIT"
     let previous = ProcessInfo.processInfo.environment[key]
@@ -227,6 +335,31 @@ final class CommandBehaviorTests: XCTestCase {
       setenv(key, invalid, 1)
       XCTAssertThrowsError(try Clone.parse(args).pruneLimitBytes())
       XCTAssertEqual(try Clone.parse(args + ["--prune-limit", "0"]).pruneLimitBytes(), 0)
+    }
+  }
+
+  func testPruneRejectsUnsupportedEntries() {
+    XCTAssertThrowsError(try Prune.parse(["--entries", "vm", "--older-than", "7"]))
+    XCTAssertNoThrow(try Prune.parse(["--entries", "vms", "--older-than", "7"]))
+  }
+
+  func testPruneRejectsOutOfRangeOlderThanAndSpaceBudget() {
+    let maxOlderThan = UInt(Int.max) - 1
+    XCTAssertNoThrow(try Prune.parseAsRoot(["--older-than", String(maxOlderThan)]))
+    for olderThan in [maxOlderThan + 1, UInt.max] {
+      XCTAssertThrowsError(try Prune.parseAsRoot(["--older-than", String(olderThan)]), "--older-than \(olderThan)") { error in
+        XCTAssertEqual(Prune.message(for: error), "--older-than cannot be more than 9223372036854775806 days")
+      }
+    }
+
+    let maxSpaceBudget = UInt.max >> 30
+    for option in ["--space-budget", "--cache-budget"] {
+      XCTAssertNoThrow(try Prune.parseAsRoot([option, String(maxSpaceBudget)]))
+      for spaceBudget in [maxSpaceBudget + 1, UInt.max] {
+        XCTAssertThrowsError(try Prune.parseAsRoot([option, String(spaceBudget)]), "\(option) \(spaceBudget)") { error in
+          XCTAssertEqual(Prune.message(for: error), "--space-budget cannot be more than 17179869183 gigabytes")
+        }
+      }
     }
   }
 
@@ -279,6 +412,23 @@ final class CommandBehaviorTests: XCTestCase {
     }
   }
 
+  func testCreateRejectsExistingDestination() async throws {
+    try await withTemporaryTartHome {
+      let destination = try makeStandaloneVM(named: "destination", diskContents: "existing")
+
+      let command = try Create.parseAsRoot(["--linux", "destination"]) as! Create
+
+      do {
+        try await command.run()
+        XCTFail("expected creating over an existing VM to be rejected")
+      } catch let error as ValidationError {
+        XCTAssertEqual(error.message, "VM \"destination\" already exists, use --overwrite to replace it")
+      }
+
+      XCTAssertEqual(try Data(contentsOf: destination.diskURL), Data("existing".utf8))
+    }
+  }
+
   func testRenameRejectsRunningVM() async throws {
     try await withTemporaryTartHome {
       let vmDir = try makeStandaloneVM(named: "vm", diskContents: "vm")
@@ -309,6 +459,30 @@ final class CommandBehaviorTests: XCTestCase {
 
       XCTAssertTrue(try VMStorageLocal().exists("vm"))
       XCTAssertFalse(try VMStorageLocal().exists("renamed"))
+    }
+  }
+
+  func testRejectsEmptyVMName() throws {
+    try withTemporaryTartHome {
+      let source = try makeStandaloneVM(named: "source", diskContents: "source")
+      let other = try makeStandaloneVM(named: "other", diskContents: "other")
+
+      XCTAssertThrowsError(try Create.parse(["--linux", ""]))
+      XCTAssertThrowsError(try Clone.parse(["--overwrite", "source", ""]))
+      XCTAssertThrowsError(try Import.parse(["--overwrite", "source.tvm", ""]))
+      XCTAssertThrowsError(try Rename.parse(["source", ""]))
+      XCTAssertThrowsError(try Set.parse(["", "--cpu", "4"]))
+
+      let storage = try VMStorageLocal()
+      XCTAssertThrowsError(try storage.move("", from: VMDirectory.temporary())) { error in
+        XCTAssertEqual((error as? RuntimeError)?.description, "VM name cannot be empty")
+      }
+      XCTAssertThrowsError(try storage.rename("source", "")) { error in
+        XCTAssertEqual((error as? RuntimeError)?.description, "VM name cannot be empty")
+      }
+
+      XCTAssertEqual(try Data(contentsOf: source.diskURL), Data("source".utf8))
+      XCTAssertEqual(try Data(contentsOf: other.diskURL), Data("other".utf8))
     }
   }
 
@@ -404,6 +578,37 @@ final class CommandBehaviorTests: XCTestCase {
     }
   }
 
+  func testSetDisplayPixelDensityRejectsLinuxVMBeforeSavingConfig() async throws {
+    try await withTemporaryTartHome {
+      let vmDir = try makeStandaloneVM(named: "display-ppi", diskContents: "disk")
+
+      let command = try Set.parseAsRoot(["display-ppi", "--cpu", "4", "--display", "2880x1800px@144"]) as! Set
+
+      do {
+        try await command.run()
+        XCTFail("expected a Linux VM to reject @PPI")
+      } catch let error as ValidationError {
+        XCTAssertEqual(error.message, "--display with @PPI requires a macOS VM and a resolution in pixels, for example 2880x1800px@144")
+      }
+
+      let unchangedConfig = try VMConfig(fromURL: vmDir.configURL)
+      XCTAssertEqual(unchangedConfig.cpuCount, config().cpuCount)
+      XCTAssertEqual(unchangedConfig.display, VMDisplayConfig())
+    }
+  }
+
+  func testSetDisplayWithoutPixelDensityResetsIt() async throws {
+    try await withTemporaryTartHome {
+      let vmDir = try makeStandaloneVM(named: "display-ppi", diskContents: "disk")
+      var vmConfig = try VMConfig(fromURL: vmDir.configURL)
+      vmConfig.display = VMDisplayConfig(width: 2880, height: 1800, unit: .pixel, pixelsPerInch: 144)
+      try vmConfig.save(toURL: vmDir.configURL)
+
+      try await (try Set.parseAsRoot(["display-ppi", "--display", "1920x1200px"]) as! Set).run()
+      XCTAssertNil(try VMConfig(fromURL: vmDir.configURL).display.pixelsPerInch)
+    }
+  }
+
   func testRemoteAdditionalDiskRetainsTemporaryBackingFileLock() throws {
     try withTemporaryTartHome {
       let storage = try VMStorageOCI()
@@ -483,7 +688,8 @@ final class CommandBehaviorTests: XCTestCase {
 
   private func assertListSurvivesDeletion(sourceArguments: [String]) async throws {
     let digest = "sha256:" + String(repeating: "a", count: 64)
-    for outputArguments in [["--format", "json"], [], ["--quiet"]] {
+    // "--quiet" is not covered here: it never probes disks, so there is no lookup to race with.
+    for outputArguments in [["--format", "json"], []] {
       try await withTemporaryTartHome {
         // diskutil runs after enumeration, making the deletion race deterministic.
         let previousPath = try installUnavailableDiskutil(beforeFailure: "/bin/rm -rf \"${4%/*}\"")
@@ -509,8 +715,6 @@ final class CommandBehaviorTests: XCTestCase {
         if outputArguments == ["--format", "json"] {
           let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(output.utf8)) as? [[String: Any]])
           XCTAssertEqual(rows.compactMap { $0["Name"] as? String }, expectedNames)
-        } else if outputArguments == ["--quiet"] {
-          XCTAssertEqual(output.split(separator: "\n").map(String.init), expectedNames)
         } else {
           for name in expectedNames {
             XCTAssertTrue(output.contains(name))

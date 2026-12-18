@@ -278,6 +278,33 @@ final class ExecTests: XCTestCase {
     }
   }
 
+  func testTerminalWithoutLocalSizeStillSendsCommand() async throws {
+    let previous = signal(SIGWINCH, SIG_IGN)
+    defer { signal(SIGWINCH, previous) }
+    let provider = ExecTestProvider()
+    let started = expectation(description: "command without a terminal size")
+    provider.onCommand = { _ in started.fulfill() }
+    try await withServer(provider) { channel in
+      let command = try Exec.parse(["-t", "test", "sh"])
+      let task = Task {
+        do {
+          try await command.execute(channel, terminalSize: { throw POSIXError(.ENOTTY) })
+          XCTFail("Expected exit")
+        } catch let error as ExecCustomExitCodeError {
+          XCTAssertEqual(error.exitCode, 0)
+        } catch { XCTFail("\(error)") }
+      }
+      defer { task.cancel() }
+      await self.fulfillment(of: [started], timeout: 5)
+      guard let loop = provider.loop else { return XCTFail("Missing server event loop") }
+      let initial = try await loop.submit { provider.requests.first?.command }.get()
+      XCTAssertEqual(initial?.tty, true)
+      XCTAssertEqual(initial?.hasTerminalSize, false)
+      try await provider.exit(0)
+      await task.value
+    }
+  }
+
   func testTerminalOptionsAndResizeWithOpenStdin() async throws {
     let previous = signal(SIGWINCH, SIG_IGN)
     defer { signal(SIGWINCH, previous) }
