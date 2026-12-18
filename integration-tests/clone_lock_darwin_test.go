@@ -134,7 +134,7 @@ func TestPublishWaitsForVMLookup(t *testing.T) {
 			t.Cleanup(func() { storage.Close() })
 			args := []string{"rename", "source", "destination"}
 			if operation == "create" {
-				args = []string{"create", "--linux", "--disk-size", "1", "destination"}
+				args = []string{"create", "--overwrite", "--linux", "--disk-size", "1", "destination"}
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()

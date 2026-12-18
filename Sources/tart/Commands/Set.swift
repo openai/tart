@@ -14,7 +14,7 @@ struct Set: AsyncParsableCommand {
   @Option(help: "VM memory size in megabytes")
   var memory: UInt64?
 
-  @Option(help: "VM display resolution in a format of WIDTHxHEIGHT[pt|px]. For example, 1200x800, 1200x800pt or 1920x1080px. Units are treated as hints and default to \"pt\" (points) for macOS VMs and \"px\" (pixels) for Linux VMs when not specified.")
+  @Option(help: "VM display resolution in a format of WIDTHxHEIGHT[pt|px][@PPI]. For example, 1200x800, 1200x800pt, 1920x1080px or 2880x1800px@144. Units are treated as hints and default to \"pt\" (points) for macOS VMs and \"px\" (pixels) for Linux VMs when not specified. The optional @PPI sets the pixel density in pixels per inch, defaults to 72, and needs a macOS VM with a resolution in pixels.")
   var display: VMDisplayConfig?
 
   @Flag(inversion: .prefixedNo, help: ArgumentHelp("Whether to automatically reconfigure the VM's display to fit the window"))
@@ -40,6 +40,18 @@ struct Set: AsyncParsableCommand {
                              """))
   var diskSize: UInt16?
 
+  func validate() throws {
+    try validateLocalName(name)
+
+    if randomMAC && mac != nil {
+      throw ValidationError("--random-mac and --mac are mutually exclusive")
+    }
+
+    try validateGreaterThanZero(cpu, option: "cpu")
+    try validateGreaterThanZero(memory, option: "memory")
+    try validateGreaterThanZero(diskSize, option: "disk-size")
+  }
+
   func run() async throws {
     let vmDir = try VMStorageLocal().open(name)
 
@@ -48,10 +60,6 @@ struct Set: AsyncParsableCommand {
     // saving any other requested configuration changes.
     if disk != nil, vmDir.isStackedVM {
       throw ValidationError("--disk is not supported for VMs with a stacked disk")
-    }
-
-    if randomMAC && mac != nil {
-      throw ValidationError("--random-mac and --mac are mutually exclusive")
     }
 
     var vmConfig = try VMConfig(fromURL: vmDir.configURL)
@@ -65,6 +73,9 @@ struct Set: AsyncParsableCommand {
     }
 
     if let display = display {
+      if display.pixelsPerInch != nil, vmConfig.os != .darwin || display.unit != .pixel {
+        throw ValidationError("--display with @PPI requires a macOS VM and a resolution in pixels, for example 2880x1800px@144")
+      }
       if (display.width > 0) {
         vmConfig.display.width = display.width
       }
@@ -72,6 +83,7 @@ struct Set: AsyncParsableCommand {
         vmConfig.display.height = display.height
       }
       vmConfig.display.unit = display.unit
+      vmConfig.display.pixelsPerInch = display.pixelsPerInch
     }
 
     if let displayRefit = displayRefit {
@@ -113,9 +125,18 @@ struct Set: AsyncParsableCommand {
 }
 
 extension VMDisplayConfig: ExpressibleByArgument {
-  public init(argument: String) {
+  public init?(argument: String) {
     var argument = argument
     var unit: Unit? = nil
+    var pixelsPerInch: Int? = nil
+
+    if let separator = argument.lastIndex(of: "@") {
+      guard let value = Int(argument[argument.index(after: separator)...]), value > 0 else {
+        return nil
+      }
+      pixelsPerInch = value
+      argument = String(argument[..<separator])
+    }
 
     if argument.hasSuffix(Unit.pixel.rawValue) {
       argument = String(argument.dropLast(Unit.pixel.rawValue.count))
@@ -128,10 +149,14 @@ extension VMDisplayConfig: ExpressibleByArgument {
     let parts = argument.components(separatedBy: "x").map {
       Int($0) ?? 0
     }
+    if pixelsPerInch != nil, parts.count != 2 || parts.contains(where: { $0 <= 0 }) {
+      return nil
+    }
     self = VMDisplayConfig(
       width: parts[safe: 0] ?? 0,
       height: parts[safe: 1] ?? 0,
       unit: unit,
+      pixelsPerInch: pixelsPerInch,
     )
   }
 }

@@ -10,7 +10,7 @@ class DockerConfigCredentialsProvider: CredentialsProvider {
     }
     let config = try JSONDecoder().decode(DockerConfig.self, from: Data(contentsOf: dockerConfigURL))
 
-    if let credentialsFromAuth = config.auths?[host]?.decodeCredentials() {
+    if let credentialsFromAuth = config.findAuth(host: host)?.decodeCredentials() {
       return credentialsFromAuth
     }
     if let helperProgram = try config.findCredHelper(host: host) {
@@ -49,6 +49,15 @@ class DockerConfigCredentialsProvider: CredentialsProvider {
     process.waitUntilExit()
 
     if !(process.terminationReason == .exit && process.terminationStatus == 0) {
+      // Credential helpers report a missing entry with this message[1],
+      // which means there are no credentials rather than a failure
+      //
+      // [1]: https://github.com/docker/docker-credential-helpers/blob/master/credentials/error.go
+      if let outputData = outputData,
+         String(decoding: outputData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "credentials not found in native keychain" {
+        return nil
+      }
+
       if let outputData = outputData {
         print(String(decoding: outputData, as: UTF8.self))
       }
@@ -71,6 +80,43 @@ struct DockerConfig: Codable {
   var auths: Dictionary<String, DockerAuthConfig>? = Dictionary()
   var credHelpers: Dictionary<String, String>? = Dictionary()
 
+  // Docker stores Docker Hub credentials under its index server address,
+  // even when logging in with "docker login docker.io"
+  static let dockerHubAuthKey = "https://index.docker.io/v1/"
+
+  func findAuth(host: String) -> DockerAuthConfig? {
+    guard let auths else {
+      return nil
+    }
+
+    if let auth = auths[host] {
+      return auth
+    }
+
+    // Docker also matches keys stored as URLs, like "https://ghcr.io",
+    // by their host[1]
+    //
+    // [1]: https://github.com/docker/cli/blob/master/cli/config/credentials/file_store.go
+    if let (_, auth) = auths.first(where: { Self.hostname(fromAuthKey: $0.key) == host }) {
+      return auth
+    }
+
+    if host.lowercased() == "docker.io" {
+      return auths[Self.dockerHubAuthKey]
+    }
+
+    return nil
+  }
+
+  static func hostname(fromAuthKey key: String) -> String {
+    var hostname = Substring(key)
+    if let schemeEnd = hostname.range(of: "://") {
+      hostname = hostname[schemeEnd.upperBound...]
+    }
+
+    return String(hostname.prefix { $0 != "/" })
+  }
+
   func findCredHelper(host: String) throws -> String? {
     // Tart supports wildcards in credHelpers
     // Similar to what is requested from Docker: https://github.com/docker/cli/issues/2928
@@ -79,10 +125,11 @@ struct DockerConfig: Codable {
       return nil
     }
 
+    if let helperProgram = credHelpers[host] {
+      return helperProgram
+    }
+
     for (hostPattern, helperProgram) in credHelpers {
-      if (hostPattern == host) {
-        return helperProgram
-      }
       let compiledPattern = try? Regex(hostPattern)
       if (try compiledPattern?.wholeMatch(in: host) != nil) {
         return helperProgram

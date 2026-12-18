@@ -6,6 +6,8 @@ enum RegistryError: Error {
   case MissingLocationHeader
   case AuthFailed(why: String, details: String = "")
   case MalformedHeader(why: String)
+  case ManifestDigestMismatch(expected: String, actual: String)
+  case BlobDigestMismatch(expected: String, actual: String)
 }
 
 enum HTTPMethod: String {
@@ -142,12 +144,15 @@ class Registry {
     credentialsProviders: [CredentialsProvider] = [EnvironmentCredentialsProvider(), DockerConfigCredentialsProvider(), KeychainCredentialsProvider()]
   ) throws {
     let proto = insecure ? "http" : "https"
-    var baseURLComponents = URLComponents(string: proto + "://" + host + "/v2/")!
-
-    guard var baseURL = baseURLComponents.url else {
+    // "https://ghcr.io" would still parse, as a URL with "https" as its host
+    let lowercasedHost = host.lowercased()
+    let hasScheme = lowercasedHost.hasPrefix("http://") || lowercasedHost.hasPrefix("https://")
+    guard !hasScheme,
+          var baseURLComponents = URLComponents(string: proto + "://" + host + "/v2/"),
+          var baseURL = baseURLComponents.url else {
       var hint = ""
 
-      if host.hasPrefix("http://") || host.hasPrefix("https://") {
+      if hasScheme {
         hint += ", make sure that it doesn't start with http:// or https://"
       }
 
@@ -210,6 +215,15 @@ class Registry {
     if response.statusCode != HTTPCode.Ok.rawValue {
       throw RegistryError.UnexpectedHTTPStatusCode(when: "pulling manifest", code: response.statusCode,
                                                    details: data.asTextPreview())
+    }
+
+    // A manifest requested by digest must be the one that was asked for
+    if reference.starts(with: "sha256:") {
+      let actualDigest = Digest.hash(data)
+
+      if actualDigest != reference {
+        throw RegistryError.ManifestDigestMismatch(expected: reference, actual: actualDigest)
+      }
     }
 
     let manifest = try OCIManifest(fromJSON: data)
@@ -302,7 +316,7 @@ class Registry {
     }
   }
 
-  public func pullBlob(_ digest: String, rangeStart: Int64 = 0, handler: (Data) async throws -> Void) async throws {
+  public func pullBlob(_ digest: String, rangeStart: Int64 = 0, digestAccumulator: Digest? = nil, handler: (Data) async throws -> Void) async throws {
     var expectedStatusCode = HTTPCode.Ok
     var headers: [String: String] = [:]
 
@@ -322,10 +336,24 @@ class Registry {
                                                    details: body)
     }
 
+    // Range retries need the caller's accumulator with the previously consumed prefix.
+    // Without one, only complete downloads can be verified.
+    let pulledDigest = digestAccumulator ?? ((rangeStart == 0 && digest.starts(with: "sha256:")) ? Digest() : nil)
+
     for try await part in channel {
       try Task.checkCancellation()
 
       try await handler(part)
+
+      pulledDigest?.update(part)
+    }
+
+    if let pulledDigest {
+      let actualDigest = pulledDigest.finalize()
+
+      if actualDigest != digest {
+        throw RegistryError.BlobDigestMismatch(expected: digest, actual: actualDigest)
+      }
     }
   }
 
