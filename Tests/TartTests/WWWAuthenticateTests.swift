@@ -51,6 +51,34 @@ final class WWWAuthenticateTests: XCTestCase {
     ], wwwAuthenticate.kvs)
   }
 
+  func testEscapedQuotesInsideQuotedDirective() throws {
+    let wwwAuthenticate = try WWWAuthenticate(rawHeaderValue: "Bearer realm=\"https://auth.example.com/token\",error_description=\"scope \\\"a,b\\\" is invalid\",service=\"registry.example.com\"")
+
+    XCTAssertEqual([
+      "error_description": "scope \"a,b\" is invalid",
+      "realm": "https://auth.example.com/token",
+      "service": "registry.example.com",
+    ], wwwAuthenticate.kvs)
+  }
+
+  func testQuotedPairs() throws {
+    let wwwAuthenticate = try WWWAuthenticate(rawHeaderValue: "Bearer error_description=\"say \\\"hi\\\"\",path=\"a\\\\b\"")
+
+    XCTAssertEqual([
+      "error_description": "say \"hi\"",
+      "path": "a\\b",
+    ], wwwAuthenticate.kvs)
+  }
+
+  func testUnbalancedQuotesAreTrimmed() throws {
+    let wwwAuthenticate = try WWWAuthenticate(rawHeaderValue: "Bearer service=\"registry.example.com\",realm=\"https://auth.example.com/token")
+
+    XCTAssertEqual([
+      "realm": "https://auth.example.com/token",
+      "service": "registry.example.com",
+    ], wwwAuthenticate.kvs)
+  }
+
   func testIncompleteHeader() throws {
     XCTAssertThrowsError(try WWWAuthenticate(rawHeaderValue: "Whatever")) {
       XCTAssertTrue($0 is RegistryError)
