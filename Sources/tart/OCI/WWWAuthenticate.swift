@@ -34,7 +34,30 @@ class WWWAuthenticate {
       // [2]: https://www.rfc-editor.org/rfc/rfc7235#section-2.1
       let key = parts[0].trimmingCharacters(in: .whitespaces).lowercased()
       var value = parts[1].trimmingCharacters(in: .whitespaces)
-      value = value.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+      if value.count >= 2 && value.first == "\"" && value.last == "\"" {
+        var decodedValue = ""
+        var isEscaped = false
+
+        // Decode quoted-pairs in quoted-string values (RFC 7230 section 3.2.6).
+        for ch in value.dropFirst().dropLast() {
+          if isEscaped {
+            decodedValue.append(ch)
+            isEscaped = false
+          } else if ch == "\\" {
+            isEscaped = true
+          } else {
+            decodedValue.append(ch)
+          }
+        }
+
+        if isEscaped {
+          decodedValue.append("\\")
+        }
+
+        value = decodedValue
+      } else {
+        value = value.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+      }
 
       kvs[key] = value
     }
@@ -43,6 +66,7 @@ class WWWAuthenticate {
   private func contextAwareCommaSplit(rawDirectives: String) -> Array<String> {
     var result: Array<String> = Array()
     var inQuotation: Bool = false
+    var isEscaped: Bool = false
     var accumulator: Array<Character> = Array()
 
     for ch in rawDirectives {
@@ -54,7 +78,11 @@ class WWWAuthenticate {
 
       accumulator.append(ch)
 
-      if ch == "\"" {
+      if isEscaped {
+        isEscaped = false
+      } else if inQuotation && ch == "\\" {
+        isEscaped = true
+      } else if ch == "\"" {
         inQuotation.toggle()
       }
     }
