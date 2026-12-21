@@ -897,6 +897,7 @@ struct Run: AsyncParsableCommand {
   private func runUI(_ suspendable: Bool, _ captureSystemKeys: Bool) {
     MainApp.suspendable = suspendable
     MainApp.capturesSystemKeys = captureSystemKeys
+    MainApp.clipboardSharingDisabled = noClipboard
     MainApp.main()
   }
 }
@@ -909,6 +910,7 @@ extension Run: MainThreadCommand {}
 struct MainApp: App {
   static var suspendable: Bool = false
   static var capturesSystemKeys: Bool = false
+  static var clipboardSharingDisabled: Bool = false
 
   @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
 
@@ -938,7 +940,11 @@ struct MainApp: App {
       // Remove some standard menu options
       CommandGroup(replacing: .help, addition: {})
       CommandGroup(replacing: .newItem, addition: {})
-      CommandGroup(replacing: .pasteboard, addition: {})
+      CommandGroup(replacing: .pasteboard) {
+        if MainApp.clipboardSharingDisabled {
+          Text("Clipboard Sharing Disabled for This Session")
+        }
+      }
       CommandGroup(replacing: .textEditing, addition: {})
       CommandGroup(replacing: .undoRedo, addition: {})
       CommandGroup(replacing: .windowSize, addition: {})
