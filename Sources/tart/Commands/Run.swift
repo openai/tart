@@ -462,6 +462,11 @@ struct Run: AsyncParsableCommand {
       throw ValidationError("Disk format '\(vmConfig.diskFormat.rawValue)' is not supported on this system.")
     }
 
+    // Report the framework's error before display setup can abort in NSScreen.main.
+    if !VZVirtualMachine.isSupported {
+      try VZVirtualMachineConfiguration().validate()
+    }
+
     // check if there is a running VM with the same MAC address
     let hasRunningMACCollision = try localStorage.list().contains {
       // check if there is a running VM with the same MAC but different name
