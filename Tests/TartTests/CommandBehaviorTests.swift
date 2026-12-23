@@ -184,6 +184,35 @@ final class CommandBehaviorTests: XCTestCase {
     }
   }
 
+  @MainActor
+  func testRunChecksVirtualizationBeforeDeviceSetup() throws {
+    try withTemporaryTartHome {
+      let vmDir = try makeStandaloneVM(named: "debian", diskContents: "")
+      // Stop supported hosts at serial setup, before a VM can be created.
+      let serialPath = vmDir.baseURL.appendingPathComponent("console.pty").path
+      for options in [[], ["--no-graphics"]] {
+        let command = try Run.parse([vmDir.name, "--serial-path", serialPath] + options)
+        do {
+          try command.runOnMainThread()
+          XCTFail("Expected launch to stop before VM creation: \(options)")
+        } catch {
+          if VZVirtualMachine.isSupported {
+            XCTAssertEqual(String(describing: error), "Failed to open PTY", "\(options)")
+          } else {
+            let actual = error as NSError
+            XCTAssertThrowsError(try VZVirtualMachineConfiguration().validate()) { reference in
+              let expected = reference as NSError
+              XCTAssertEqual(actual.domain, expected.domain, "\(options)")
+              XCTAssertEqual(actual.code, expected.code, "\(options)")
+              XCTAssertEqual(
+                actual.localizedDescription, expected.localizedDescription, "\(options)")
+            }
+          }
+        }
+      }
+    }
+  }
+
   func testNoUSBAccessoriesDoesNotEnableSuspendable() throws {
     try withTemporaryTartHome {
       let vmDir = try VMStorageLocal().create("no-usb-accessories")
