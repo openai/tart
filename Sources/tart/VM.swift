@@ -32,6 +32,10 @@ class VM: NSObject, VZVirtualMachineDelegate, ObservableObject {
   // Semaphore used to communicate with the VZVirtualMachineDelegate
   var sema = AsyncSemaphore(value: 0)
 
+  // Error reported by the VZVirtualMachineDelegate, if the VM
+  // has stopped or lost its network because of an error
+  private var stopError: Error?
+
   // VM's config
   var name: String
 
@@ -288,6 +292,12 @@ class VM: NSObject, VZVirtualMachineDelegate, ObservableObject {
     }
 
     try await network.stop()
+
+    // Let the caller know that the VM didn't stop normally,
+    // unless we were asked to stop it anyway.
+    if !Task.isCancelled, let stopError {
+      throw stopError
+    }
   }
 
   @MainActor
@@ -488,11 +498,13 @@ class VM: NSObject, VZVirtualMachineDelegate, ObservableObject {
 
   func virtualMachine(_ virtualMachine: VZVirtualMachine, didStopWithError error: Error) {
     print("guest has stopped the virtual machine due to error: \(error)")
+    stopError = error
     sema.signal()
   }
 
   func virtualMachine(_ virtualMachine: VZVirtualMachine, networkDevice: VZNetworkDevice, attachmentWasDisconnectedWithError error: Error) {
     print("virtual machine's network attachment \(networkDevice) has been disconnected with error: \(error)")
+    stopError = error
     sema.signal()
   }
 }
