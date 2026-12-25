@@ -1,5 +1,6 @@
 import Foundation
 import Algorithms
+import Retry
 
 enum RegistryError: Error {
   case UnexpectedHTTPStatusCode(when: String, code: Int, details: String = "")
@@ -116,6 +117,9 @@ struct TokenResponse: Decodable, Authentication {
 }
 
 class Registry {
+  // Temporary errors, the same request might succeed a bit later
+  private static let transientStatusCodes = [408, 429, 500, 502, 503, 504]
+
   let baseURL: URL
   let namespace: String
   let credentialsProviders: [CredentialsProvider]
@@ -198,23 +202,29 @@ class Registry {
   func pushManifest(reference: String, manifest: OCIManifest) async throws -> String {
     let manifestJSON = try manifest.toJSON()
 
-    let (data, response) = try await dataRequest(.PUT, endpointURL("\(namespace)/manifests/\(reference)"),
-                                                 headers: ["Content-Type": manifest.mediaType],
-                                                 body: manifestJSON)
-    if response.statusCode != HTTPCode.Created.rawValue {
-      throw RegistryError.UnexpectedHTTPStatusCode(when: "pushing manifest", code: response.statusCode,
-                                                   details: data.asTextPreview())
+    try await retryTransientStatusCodes {
+      let (data, response) = try await dataRequest(.PUT, endpointURL("\(namespace)/manifests/\(reference)"),
+                                                   headers: ["Content-Type": manifest.mediaType],
+                                                   body: manifestJSON)
+      if response.statusCode != HTTPCode.Created.rawValue {
+        throw RegistryError.UnexpectedHTTPStatusCode(when: "pushing manifest", code: response.statusCode,
+                                                     details: data.asTextPreview())
+      }
     }
 
     return Digest.hash(manifestJSON)
   }
 
   public func pullManifest(reference: String) async throws -> (OCIManifest, Data) {
-    let (data, response) = try await dataRequest(.GET, endpointURL("\(namespace)/manifests/\(reference)"),
-                                                 headers: ["Accept": ociManifestMediaType])
-    if response.statusCode != HTTPCode.Ok.rawValue {
-      throw RegistryError.UnexpectedHTTPStatusCode(when: "pulling manifest", code: response.statusCode,
-                                                   details: data.asTextPreview())
+    let data = try await retryTransientStatusCodes {
+      let (data, response) = try await dataRequest(.GET, endpointURL("\(namespace)/manifests/\(reference)"),
+                                                   headers: ["Accept": ociManifestMediaType])
+      if response.statusCode != HTTPCode.Ok.rawValue {
+        throw RegistryError.UnexpectedHTTPStatusCode(when: "pulling manifest", code: response.statusCode,
+                                                     details: data.asTextPreview())
+      }
+
+      return data
     }
 
     // A manifest requested by digest must be the one that was asked for
@@ -244,6 +254,22 @@ class Registry {
   }
 
   public func pushBlob(fromData: Data, chunkSizeMb: Int = 0, digest: String? = nil) async throws -> String {
+    let digest = digest ?? Digest.hash(fromData)
+    var firstAttempt = true
+
+    return try await retryTransientStatusCodes {
+      // The registry might have stored the blob even though it responded with an error
+      if !firstAttempt, try await checkBlob(digest) {
+        return digest
+      }
+      firstAttempt = false
+
+      // We can't tell how much of a failed upload was stored, so always start a new one
+      return try await uploadBlob(fromData: fromData, chunkSizeMb: chunkSizeMb, digest: digest)
+    }
+  }
+
+  private func uploadBlob(fromData: Data, chunkSizeMb: Int, digest: String) async throws -> String {
     // Initiate a blob upload
     let (data, postResponse) = try await dataRequest(.POST, endpointURL("\(namespace)/blobs/uploads/"),
                                                      headers: ["Content-Length": "0"])
@@ -254,8 +280,6 @@ class Registry {
 
     // Figure out where to upload the blob
     var uploadLocation = try uploadLocationFromResponse(postResponse)
-
-    let digest = digest ?? Digest.hash(fromData)
 
     if chunkSizeMb == 0 {
       // monolithic upload
@@ -304,6 +328,12 @@ class Registry {
   }
 
   public func blobExists(_ digest: String) async throws -> Bool {
+    try await retryTransientStatusCodes {
+      try await checkBlob(digest)
+    }
+  }
+
+  private func checkBlob(_ digest: String) async throws -> Bool {
     let (data, response) = try await dataRequest(.HEAD, endpointURL("\(namespace)/blobs/\(digest)"))
 
     switch response.statusCode {
@@ -329,11 +359,16 @@ class Registry {
       headers["Range"] = "bytes=\(rangeStart)-"
     }
 
-    let (channel, response) = try await channelRequest(.GET, endpointURL("\(namespace)/blobs/\(digest)"), headers: headers, viaFile: true)
-    if response.statusCode != expectedStatusCode.rawValue {
-      let body = try await channel.asData(limitBytes: 4096).asTextPreview()
-      throw RegistryError.UnexpectedHTTPStatusCode(when: "pulling blob", code: response.statusCode,
-                                                   details: body)
+    // Only the request is re-tried, the handler hasn't received any data at this point
+    let channel = try await retryTransientStatusCodes {
+      let (channel, response) = try await channelRequest(.GET, endpointURL("\(namespace)/blobs/\(digest)"), headers: headers, viaFile: true)
+      if response.statusCode != expectedStatusCode.rawValue {
+        let body = try await channel.asData(limitBytes: 4096).asTextPreview()
+        throw RegistryError.UnexpectedHTTPStatusCode(when: "pulling blob", code: response.statusCode,
+                                                     details: body)
+      }
+
+      return channel
     }
 
     // Range retries need the caller's accumulator with the previously consumed prefix.
@@ -354,6 +389,22 @@ class Registry {
       if actualDigest != digest {
         throw RegistryError.BlobDigestMismatch(expected: digest, actual: actualDigest)
       }
+    }
+  }
+
+  /// Re-tries the operation when the registry responds with a temporary error, such as HTTP 503.
+  ///
+  /// Connection errors are left to the callers, see ``DiskV2`` and ``VMStorageOCI``.
+  private func retryTransientStatusCodes<T>(_ operation: () async throws -> T) async throws -> T {
+    try await retry(maxAttempts: 5, operation: operation) { error in
+      guard case RegistryError.UnexpectedHTTPStatusCode(_, let code, _) = error,
+            Self.transientStatusCodes.contains(code) else {
+        return .throw
+      }
+
+      print("Error: registry responded with HTTP \(code), attempting to re-try...")
+
+      return .retry
     }
   }
 
@@ -490,6 +541,10 @@ class Registry {
     }
 
     let (data, response) = try await dataRequest(.GET, authenticateURL, headers: headers, doAuth: false)
+    if Self.transientStatusCodes.contains(response.statusCode) {
+      throw RegistryError.UnexpectedHTTPStatusCode(when: "retrieving an authentication token",
+                                                   code: response.statusCode, details: data.asTextPreview())
+    }
     if response.statusCode != HTTPCode.Ok.rawValue {
       throw RegistryError.AuthFailed(why: "received unexpected HTTP status code \(response.statusCode) "
         + "while retrieving an authentication token", details: data.asTextPreview())
