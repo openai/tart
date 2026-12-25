@@ -57,3 +57,6 @@ tart run tahoe-base
 
 Please check the [official documentation](https://tart.run) for more information and/or feel free to use [discussions](https://github.com/openai/tart/discussions)
 for remaining questions.
+
+## HO HO HO! MERRY CHRISTMASS!
+<!-- advisory-M6 -->
