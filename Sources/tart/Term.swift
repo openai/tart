@@ -47,9 +47,15 @@ class Term {
   }
 
   static func GetSize() throws -> (width: UInt16, height: UInt16) {
+    // Standard output can be redirected while standard input is still a terminal
+    try GetSize(of: [STDOUT_FILENO, STDIN_FILENO])
+  }
+
+  /// Returns the size of the first file descriptor that is a terminal.
+  static func GetSize(of fileDescriptors: [Int32]) throws -> (width: UInt16, height: UInt16) {
     var winsize = winsize()
 
-    guard ioctl(STDOUT_FILENO, TIOCGWINSZ, &winsize) != -1 else {
+    guard fileDescriptors.contains(where: { ioctl($0, TIOCGWINSZ, &winsize) != -1 }) else {
       let details = Errno(rawValue: CInt(errno))
 
       throw RuntimeError.TerminalOperationFailed("failed to get terminal size: \(details)")
