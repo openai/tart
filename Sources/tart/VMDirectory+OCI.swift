@@ -159,6 +159,10 @@ extension VMDirectory {
     // Read VM's config and push it as blob
     let config = try VMConfig(fromURL: configURL)
 
+    guard let nvram = try FileHandle(forReadingFrom: nvramURL).readToEnd() else {
+      throw RuntimeError.VMConfigurationError("VM \"\(name)\" has empty NVRAM")
+    }
+
     // Add disk format label automatically
     var labels = labels
     labels[diskFormatLabel] = config.diskFormat.rawValue
@@ -177,7 +181,6 @@ extension VMDirectory {
     // Read VM's NVRAM and push it as blob
     defaultLogger.appendNewLine("pushing NVRAM...")
 
-    let nvram = try FileHandle(forReadingFrom: nvramURL).readToEnd()!
     let nvramDigest = try await registry.pushBlob(fromData: nvram, chunkSizeMb: chunkSizeMb)
     layers.append(OCIManifestLayer(mediaType: nvramMediaType, size: nvram.count, digest: nvramDigest))
 
