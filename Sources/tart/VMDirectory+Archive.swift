@@ -21,46 +21,25 @@ extension VMDirectory {
       }
     }
 
-    guard let fileStream = ArchiveByteStream.fileStream(
-      path: FilePath(path),
-      mode: .writeOnly,
-      options: [.create, .truncate],
-      permissions: permissions
-    ) else {
-      let details = Errno(rawValue: CInt(errno))
-
-      throw RuntimeError.ExportFailed("ArchiveByteStream.fileStream() failed: \(details)")
-    }
-    defer {
-      try? fileStream.close()
-    }
-
-    guard let compressionStream = ArchiveByteStream.compressionStream(
-      using: .lzfse,
-      writingTo: fileStream
-    ) else {
-      let details = Errno(rawValue: CInt(errno))
-
-      throw RuntimeError.ExportFailed("ArchiveByteStream.compressionStream() failed: \(details)")
-    }
-    defer {
-      try? compressionStream.close()
-    }
-
-    guard let encodeStream = ArchiveStream.encodeStream(writingTo: compressionStream) else {
-      let details = Errno(rawValue: CInt(errno))
-
-      throw RuntimeError.ExportFailed("ArchiveStream.encodeStream() failed: \(details)")
-    }
-    defer {
-      try? encodeStream.close()
-    }
-
     guard let keySet = ArchiveHeader.FieldKeySet("TYP,PAT,LNK,DEV,DAT,UID,GID,MOD,FLG,MTM,BTM,CTM") else {
-      return
+      throw RuntimeError.ExportFailed("Invalid archive field key set")
     }
 
-    try encodeStream.writeDirectoryContents(archiveFrom: FilePath(archiveSourceURL.path), keySet: keySet)
+    // The last block may fail to write during close. The scoped streams
+    // propagate that error to the caller.
+    do {
+      try ArchiveByteStream.withFileStream(
+        path: FilePath(path), mode: .writeOnly, options: [.create, .truncate], permissions: permissions
+      ) { fileStream in
+        try ArchiveByteStream.withCompressionStream(using: .lzfse, writingTo: fileStream) { compressionStream in
+          try ArchiveStream.withEncodeStream(writingTo: compressionStream) { encodeStream in
+            try encodeStream.writeDirectoryContents(archiveFrom: FilePath(archiveSourceURL.path), keySet: keySet)
+          }
+        }
+      }
+    } catch {
+      throw RuntimeError.ExportFailed("writing \(path): \(error)")
+    }
   }
 
   func importFromArchive(path: String) throws {
