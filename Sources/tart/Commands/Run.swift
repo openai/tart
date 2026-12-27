@@ -1378,10 +1378,15 @@ struct DirectoryShare {
       // download and unarchive remote directories if needed here
       // use old school API to prevent deadlocks since we are running via MainActor
       let downloadSemaphore = DispatchSemaphore(value: 0)
+      // only cache the archives we store below, otherwise URLSession will cache HTTP errors too
+      let sessionConfiguration = URLSessionConfiguration.default
+      sessionConfiguration.urlCache = nil
       Task {
         do {
-          let (archiveData, archiveResponse) = try await URLSession.shared.data(for: archiveRequest)
-          if archiveData.isEmpty {
+          let (archiveData, archiveResponse) = try await URLSession(configuration: sessionConfiguration).data(for: archiveRequest)
+          if let statusCode = (archiveResponse as? HTTPURLResponse)?.statusCode, statusCode != HTTPCode.Ok.rawValue {
+            print("Download failed: unexpected HTTP status code \(statusCode)")
+          } else if archiveData.isEmpty {
             print("Remote archive is empty!")
           } else {
             urlCache.storeCachedResponse(CachedURLResponse(response: archiveResponse, data: archiveData, storagePolicy: .allowed), for: archiveRequest)
