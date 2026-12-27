@@ -1318,8 +1318,12 @@ struct DirectoryShare {
 
     // Special case for URLs
     if parseFrom.hasPrefix("http:") || parseFrom.hasPrefix("https:") {
+      guard let url = URL(string: parseFrom) else {
+        throw ValidationError("invalid URL: \(parseFrom)")
+      }
+
       self.name = nil
-      self.path = URL(string: parseFrom)!
+      self.path = url
 
       return
     }
@@ -1328,10 +1332,10 @@ struct DirectoryShare {
 
     if arguments.count == 2 {
       self.name = String(arguments[0])
-      self.path = String(arguments[1]).toRemoteOrLocalURL()
+      self.path = try String(arguments[1]).toRemoteOrLocalURL()
     } else {
       self.name = nil
-      self.path = String(arguments[0]).toRemoteOrLocalURL()
+      self.path = try String(arguments[0]).toRemoteOrLocalURL()
     }
   }
 
@@ -1436,11 +1440,15 @@ struct DirectoryShare {
 }
 
 extension String {
-  func toRemoteOrLocalURL() -> URL {
+  func toRemoteOrLocalURL() throws -> URL {
     if (starts(with: "http://") || starts(with: "https://")) {
-      URL(string: self)!
+      guard let url = URL(string: self) else {
+        throw ValidationError("invalid URL: \(self)")
+      }
+
+      return url
     } else {
-      URL(fileURLWithPath: NSString(string: self).expandingTildeInPath)
+      return URL(fileURLWithPath: NSString(string: self).expandingTildeInPath)
     }
   }
 }
