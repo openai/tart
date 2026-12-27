@@ -149,7 +149,7 @@ extension VMDisplayConfig: ExpressibleByArgument {
     let parts = argument.components(separatedBy: "x").map {
       Int($0) ?? 0
     }
-    if pixelsPerInch != nil, parts.count != 2 || parts.contains(where: { $0 <= 0 }) {
+    if parts.count != 2 || parts.contains(where: { $0 <= 0 }) {
       return nil
     }
     self = VMDisplayConfig(

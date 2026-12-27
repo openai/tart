@@ -23,6 +23,11 @@ final class VMConfigTests: XCTestCase {
     XCTAssertEqual(VMDisplayConfig(width: 2880, height: 1800, unit: .pixel, pixelsPerInch: 144), vmDisplayConfig)
     XCTAssertEqual(vmDisplayConfig?.description, "2880x1800px@144")
 
+    // Invalid resolution
+    for argument in ["oops", "1234", "1234x", "1234X5678", "0x5678", "-1234x5678", "1234x5678x999", "oopsx5678px"] {
+      XCTAssertNil(VMDisplayConfig(argument: argument), argument)
+    }
+
     // Invalid pixel density
     for argument in ["2880x1800px@", "2880x1800px@0", "2880x1800px@abc", "2880x1800px@@144", "oopsx1800px@144", "2880x1800x999px@144"] {
       XCTAssertNil(VMDisplayConfig(argument: argument), argument)
