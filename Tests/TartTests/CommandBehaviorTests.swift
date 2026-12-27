@@ -309,6 +309,20 @@ final class CommandBehaviorTests: XCTestCase {
     }
   }
 
+  func testExportDoesNotReplaceDirectory() throws {
+    try withTemporaryTartHome {
+      let source = try makeStandaloneVM(named: "source", diskContents: "source")
+      let output = try temporaryDirectory()
+      let marker = output.appendingPathComponent("keep")
+      try Data("original".utf8).write(to: marker)
+
+      XCTAssertThrowsError(try source.exportToArchive(path: output.path)) { error in
+        XCTAssertEqual(String(describing: error), "VM export failed: \(output.path) is not a regular file")
+      }
+      XCTAssertEqual(try Data(contentsOf: marker), Data("original".utf8))
+    }
+  }
+
   func testFQNReportsMissingRemoteImage() async throws {
     try await withTemporaryTartHome {
       do {

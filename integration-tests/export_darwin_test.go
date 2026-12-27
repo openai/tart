@@ -55,6 +55,9 @@ func TestExportOverwriteConfirmation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			info, err := os.Stat(destination)
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
 			changed := !bytes.Equal(original, current)
 			if changed != tt.overwrite {
 				t.Fatalf("destination changed = %t, want %t", changed, tt.overwrite)
@@ -90,6 +93,17 @@ func TestExportWriteFailure(t *testing.T) {
 			require.NotNil(t, cmd.ProcessState, "could not start Tart: %v", err)
 			assert.Equal(t, 1, cmd.ProcessState.ExitCode())
 			assert.Equal(t, "VM export failed: writing "+path+": ioError\n", stderr.String())
+
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			if name == "new" {
+				assert.Empty(t, entries)
+				return
+			}
+			assert.Len(t, entries, 1)
+			got, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, original, got)
 		})
 	}
 }

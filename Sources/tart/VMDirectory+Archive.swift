@@ -21,15 +21,28 @@ extension VMDirectory {
       }
     }
 
+    let destination = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+    let fileManager = FileManager.default
+
+    // Keep the unfinished archive private and on the destination's volume.
+    let stagingDirectory = destination.deletingLastPathComponent()
+      .appendingPathComponent(".tart-export-\(UUID().uuidString)", isDirectory: true)
+    guard mkdir(stagingDirectory.path, 0o700) == 0 else {
+      let details = Errno(rawValue: CInt(errno))
+      throw RuntimeError.ExportFailed("cannot create temporary directory for \(path): \(details)")
+    }
+    defer { try? fileManager.removeItem(at: stagingDirectory) }
+    let archive = stagingDirectory.appendingPathComponent("archive.tvm")
+
     guard let keySet = ArchiveHeader.FieldKeySet("TYP,PAT,LNK,DEV,DAT,UID,GID,MOD,FLG,MTM,BTM,CTM") else {
       throw RuntimeError.ExportFailed("Invalid archive field key set")
     }
 
     // The last block may fail to write during close. The scoped streams
-    // propagate that error to the caller.
+    // propagate that error before we replace the previous backup.
     do {
       try ArchiveByteStream.withFileStream(
-        path: FilePath(path), mode: .writeOnly, options: [.create, .truncate], permissions: permissions
+        path: FilePath(archive.path), mode: .writeOnly, options: [.create, .exclusiveCreate], permissions: permissions
       ) { fileStream in
         try ArchiveByteStream.withCompressionStream(using: .lzfse, writingTo: fileStream) { compressionStream in
           try ArchiveStream.withEncodeStream(writingTo: compressionStream) { encodeStream in
@@ -40,6 +53,14 @@ extension VMDirectory {
     } catch {
       throw RuntimeError.ExportFailed("writing \(path): \(error)")
     }
+
+    // replaceItemAt preserves the previous file's permissions, but can also
+    // replace a directory with a file. Only allow regular archive files.
+    if fileManager.fileExists(atPath: destination.path),
+       try destination.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile != true {
+      throw RuntimeError.ExportFailed("\(path) is not a regular file")
+    }
+    _ = try fileManager.replaceItemAt(destination, withItemAt: archive)
   }
 
   func importFromArchive(path: String) throws {
