@@ -64,6 +64,14 @@ final class DirectoryShareTests: XCTestCase {
     }
   }
 
+  func testMalformedURLIsRejected() throws {
+    for parseFrom in ["http://example.com:port/archive.tar.gz", "build:https://example.com:port/archive.tar.gz"] {
+      XCTAssertThrowsError(try DirectoryShare(parseFrom: parseFrom), "--dir=\"\(parseFrom)\"") { error in
+        XCTAssert(error is ValidationError)
+      }
+    }
+  }
+
   func testURL() throws {
     let archiveWithoutNameOrOptions = try DirectoryShare(parseFrom: "https://example.com/archive.tar.gz")
     XCTAssertNil(archiveWithoutNameOrOptions.name)
