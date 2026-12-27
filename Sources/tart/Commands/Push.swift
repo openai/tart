@@ -116,13 +116,13 @@ struct Push: AsyncParsableCommand {
     // Is the cached remote image already present in the registry?
     let digest = try VMStorageOCI().digest(remoteName)
 
-    let (remoteManifest, _) = try await registry.pullManifest(reference: digest)
+    let (remoteManifest, manifestJSON) = try await registry.pullManifest(reference: digest)
 
     // Overwrite registry's references with the retrieved manifest
     for reference in references {
       defaultLogger.appendNewLine("pushing manifest for \(reference)...")
 
-      _ = try await registry.pushManifest(reference: reference, manifest: remoteManifest)
+      _ = try await registry.pushManifest(reference: reference, manifestJSON: manifestJSON, mediaType: remoteManifest.mediaType)
     }
 
     return RemoteName(host: registry.host!, namespace: registry.namespace,
