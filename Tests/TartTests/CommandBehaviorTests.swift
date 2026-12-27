@@ -309,6 +309,28 @@ final class CommandBehaviorTests: XCTestCase {
     }
   }
 
+  func testCancelledExportPreservesPreviousArchive() async throws {
+    try await withTemporaryTartHome {
+      let source = try makeStandaloneVM(named: "source", diskContents: "source")
+      let output = try temporaryDirectory()
+      let archive = output.appendingPathComponent("backup.tvm")
+      let original = Data("previous backup".utf8)
+      try original.write(to: archive)
+
+      let export = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        try source.exportToArchive(path: archive.path)
+      }
+      do {
+        try await export.value
+        XCTFail("expected export to report cancellation")
+      } catch is CancellationError {}
+
+      XCTAssertEqual(try Data(contentsOf: archive), original)
+      XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: output.path), ["backup.tvm"])
+    }
+  }
+
   func testExportDoesNotReplaceDirectory() throws {
     try withTemporaryTartHome {
       let source = try makeStandaloneVM(named: "source", diskContents: "source")

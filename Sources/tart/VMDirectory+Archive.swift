@@ -60,6 +60,7 @@ extension VMDirectory {
        try destination.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile != true {
       throw RuntimeError.ExportFailed("\(path) is not a regular file")
     }
+    try Task.checkCancellation()
     _ = try fileManager.replaceItemAt(destination, withItemAt: archive)
   }
 
