@@ -309,6 +309,42 @@ final class CommandBehaviorTests: XCTestCase {
     }
   }
 
+  func testCancelledExportPreservesPreviousArchive() async throws {
+    try await withTemporaryTartHome {
+      let source = try makeStandaloneVM(named: "source", diskContents: "source")
+      let output = try temporaryDirectory()
+      let archive = output.appendingPathComponent("backup.tvm")
+      let original = Data("previous backup".utf8)
+      try original.write(to: archive)
+
+      let export = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        try source.exportToArchive(path: archive.path)
+      }
+      do {
+        try await export.value
+        XCTFail("expected export to report cancellation")
+      } catch is CancellationError {}
+
+      XCTAssertEqual(try Data(contentsOf: archive), original)
+      XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: output.path), ["backup.tvm"])
+    }
+  }
+
+  func testExportDoesNotReplaceDirectory() throws {
+    try withTemporaryTartHome {
+      let source = try makeStandaloneVM(named: "source", diskContents: "source")
+      let output = try temporaryDirectory()
+      let marker = output.appendingPathComponent("keep")
+      try Data("original".utf8).write(to: marker)
+
+      XCTAssertThrowsError(try source.exportToArchive(path: output.path)) { error in
+        XCTAssertEqual(String(describing: error), "VM export failed: \(output.path) is not a regular file")
+      }
+      XCTAssertEqual(try Data(contentsOf: marker), Data("original".utf8))
+    }
+  }
+
   func testFQNReportsMissingRemoteImage() async throws {
     try await withTemporaryTartHome {
       do {
