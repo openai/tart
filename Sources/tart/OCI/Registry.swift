@@ -196,10 +196,12 @@ class Registry {
   }
 
   func pushManifest(reference: String, manifest: OCIManifest) async throws -> String {
-    let manifestJSON = try manifest.toJSON()
+    try await pushManifest(reference: reference, manifestJSON: manifest.toJSON(), mediaType: manifest.mediaType)
+  }
 
+  func pushManifest(reference: String, manifestJSON: Data, mediaType: String) async throws -> String {
     let (data, response) = try await dataRequest(.PUT, endpointURL("\(namespace)/manifests/\(reference)"),
-                                                 headers: ["Content-Type": manifest.mediaType],
+                                                 headers: ["Content-Type": mediaType],
                                                  body: manifestJSON)
     if response.statusCode != HTTPCode.Created.rawValue {
       throw RegistryError.UnexpectedHTTPStatusCode(when: "pushing manifest", code: response.statusCode,
