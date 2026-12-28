@@ -10,6 +10,10 @@ class AgentResolver {
       return try await resolveIP(controlSocketPath)
     } catch is GRPCConnectionPoolError {
       return nil
+    } catch let status as GRPCStatus where [.unknown, .unavailable, .deadlineExceeded].contains(status.code) {
+      // The agent replies with an "unknown" status until the VM gets an IP address,
+      // and its connection can fail while the VM is still booting
+      return nil
     }
   }
 
