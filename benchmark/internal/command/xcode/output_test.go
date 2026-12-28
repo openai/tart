@@ -35,3 +35,12 @@ Hardware Overview
 	fmt.Println(result)
 	require.Equal(t, 222*time.Second, result.Ended.Sub(result.Started))
 }
+
+func TestParseOutputAcrossMidnight(t *testing.T) {
+	result, err := xcode.ParseOutput(`** BUILD SUCCEEDED **
+	- Started 23:59:59
+	- Ended   00:00:01
+`)
+	require.NoError(t, err)
+	require.Equal(t, 2*time.Second, result.Ended.Sub(result.Started))
+}

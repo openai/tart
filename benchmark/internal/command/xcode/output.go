@@ -42,6 +42,11 @@ func ParseOutput(s string) (*Output, error) {
 		return nil, fmt.Errorf("failed to parse ended time %q: unsupported format", startedRaw)
 	}
 
+	// XcodeBenchmark prints only the time of day, even when the build crosses midnight.
+	if ended.Before(started) {
+		ended = ended.AddDate(0, 0, 1)
+	}
+
 	return &Output{
 		Started: started,
 		Ended:   ended,
