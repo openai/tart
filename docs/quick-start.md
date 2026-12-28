@@ -118,6 +118,14 @@ tart create --from-ipsw=latest tahoe-vanilla
 tart run tahoe-vanilla
 ```
 
+To restore from an existing IPSW with no guest network adapter, run:
+
+```bash
+tart create --from-ipsw /path/to/Restore.ipsw --no-network tahoe-vanilla
+```
+
+The flag applies during the restore. Choose networking for later boots with `tart run`.
+
 After the initial booting of the VM, you'll need to manually go through the macOS installation process. As a convention we recommend creating an `admin` user with an `admin` password. After the regular installation please do some additional modifications in the VM:
 
 1. Enable Auto-Login. Users & Groups -> Login Options -> Automatic login -> admin.

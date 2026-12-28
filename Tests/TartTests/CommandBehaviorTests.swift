@@ -224,6 +224,25 @@ final class CommandBehaviorTests: XCTestCase {
     XCTAssertNoThrow(try Create.parse(["vm", "--linux"]))
   }
 
+  #if arch(arm64)
+    func testCreateCanOmitRestoreNetworkAdapter() throws {
+      let arguments = ["vm", "--from-ipsw", "/tmp/restore.ipsw"]
+      let offline = try Create.parse(arguments + ["--no-network"])
+      XCTAssertTrue(offline.restoreNetwork.attachments().isEmpty)
+
+      let standard = try Create.parse(arguments)
+      let attachments = standard.restoreNetwork.attachments()
+      XCTAssertEqual(attachments.count, 1)
+      XCTAssertTrue(attachments.first is VZNATNetworkDeviceAttachment)
+    }
+  #endif
+
+  func testCreateRejectsNoNetworkForLinux() {
+    XCTAssertThrowsError(try Create.parse(["vm", "--linux", "--no-network"])) { error in
+      XCTAssertEqual(Create.message(for: error), "--no-network requires a macOS restore with --from-ipsw.")
+    }
+  }
+
   func testSetRejectsInvalidArguments() {
     XCTAssertThrowsError(try Set.parse(["org/vm", "--cpu", "4"]))
     XCTAssertThrowsError(try Set.parse(["vm", "--cpu", "0"]))
