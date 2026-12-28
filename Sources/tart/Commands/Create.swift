@@ -16,6 +16,13 @@ struct Create: AsyncParsableCommand {
   @Flag(help: "create a Linux VM")
   var linux: Bool = false
 
+  @Flag(help: "restore macOS without a guest network adapter")
+  var noNetwork: Bool = false
+
+  var restoreNetwork: Network {
+    noNetwork ? NetworkNone() : NetworkShared()
+  }
+
   @Option(help: ArgumentHelp("Disk size in GB"))
   var diskSize: UInt16 = 50
 
@@ -30,6 +37,9 @@ struct Create: AsyncParsableCommand {
 
     if fromIPSW == nil && !linux {
       throw ValidationError("Please specify either a --from-ipsw or --linux option!")
+    }
+    if noNetwork && linux {
+      throw ValidationError("--no-network requires a macOS restore with --from-ipsw.")
     }
     #if arch(x86_64)
       if fromIPSW != nil {
@@ -75,7 +85,8 @@ struct Create: AsyncParsableCommand {
             ipswURL = URL(fileURLWithPath: NSString(string: fromIPSW).expandingTildeInPath)
           }
 
-          _ = try await VM(vmDir: tmpVMDir, ipswURL: ipswURL, diskSizeGB: diskSize, diskFormat: diskFormat)
+          _ = try await VM(vmDir: tmpVMDir, ipswURL: ipswURL, diskSizeGB: diskSize, diskFormat: diskFormat,
+                           network: restoreNetwork)
         }
       #endif
 
