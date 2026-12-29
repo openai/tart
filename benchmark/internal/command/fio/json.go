@@ -17,6 +17,7 @@ type Job struct {
 }
 
 type Stats struct {
+	BWBytes   *uint64 `json:"bw_bytes"`
 	BW        float64 `json:"bw"`
 	IOPS      float64 `json:"iops"`
 	LatencyNS Latency `json:"lat_ns"`
