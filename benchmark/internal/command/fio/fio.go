@@ -31,6 +31,15 @@ func NewCommand() *cobra.Command {
 	return cmd
 }
 
+func (stats Stats) bandwidth() string {
+	if stats.BWBytes != nil {
+		return humanize.Bytes(*stats.BWBytes) + "/s"
+	}
+
+	// Older fio versions report only bw, in KiB/s.
+	return humanize.Bytes(uint64(stats.BW*humanize.KiByte)) + "/s"
+}
+
 func run(cmd *cobra.Command, args []string) error {
 	config := zap.NewProductionConfig()
 	if debug {
@@ -107,13 +116,13 @@ func run(cmd *cobra.Command, args []string) error {
 
 			job := fioResult.Jobs[0]
 
-			readBandwidth := humanize.Bytes(uint64(job.Read.BW)*humanize.KByte) + "/s"
+			readBandwidth := job.Read.bandwidth()
 			readIOPS := humanize.SIWithDigits(job.Read.IOPS, 2, "IOPS")
 
 			logger.Sugar().Infof("read bandwidth: %s, read IOPS: %s, read latency: %s",
 				readBandwidth, readIOPS, job.Read.LatencyNS.String())
 
-			writeBandwidth := humanize.Bytes(uint64(job.Write.BW)*humanize.KByte) + "/s"
+			writeBandwidth := job.Write.bandwidth()
 			writeIOPS := humanize.SIWithDigits(job.Write.IOPS, 2, "IOPS")
 
 			logger.Sugar().Infof("write bandwidth: %s, write IOPS: %s, write latency: %s",
