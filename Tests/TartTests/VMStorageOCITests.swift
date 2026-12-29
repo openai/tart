@@ -191,6 +191,49 @@ final class VMStorageOCITests: XCTestCase {
     }
   }
 
+  func testLayerCacheCountsRepeatedTargetChunks() async throws {
+    try await withTemporaryTartHome {
+      let storage = try VMStorageOCI()
+      var cached = try flatManifest()
+      let chunkSize = 384 * 1024 * 1024
+      cached.layers[1].size = chunkSize
+      let chunk = cached.layers[1]
+      cached.layers.insert(chunk, at: 2)
+      let record = try createRecord(for: cached, in: storage)
+      try Data([1, 1]).write(to: record.diskURL)
+
+      // Each target occurrence avoids a separate download, even when the
+      // cached disk has fewer copies. Only the target exceeds 1 GiB.
+      var target = cached
+      target.layers.insert(chunk, at: 2)
+      let name = try digestName(for: target)
+      let registry = try Registry(host: name.host, namespace: name.namespace)
+      let cache = try await storage.chooseLocalLayerCache(name, target, registry)
+      XCTAssertEqual(cache?.deduplicatedBytes, UInt64(3 * chunkSize))
+    }
+  }
+
+  func testLayerCacheExcludesConfigAndNVRAMFromThreshold() async throws {
+    try await withTemporaryTartHome {
+      let storage = try VMStorageOCI()
+      var manifest = try flatManifest()
+      manifest.layers[1].size = 512 * 1024 * 1024
+      var other = manifest.layers[1]
+      other.digest = "sha256:other-disk-transport"
+      other.annotations?[uncompressedContentDigestAnnotation] = "sha256:other-disk-chunk"
+      manifest.layers.insert(other, at: 2)
+      let record = try createRecord(for: manifest, in: storage)
+      try Data([1, 2]).write(to: record.diskURL)
+
+      // Matching metadata must not push exactly 1 GiB of disk chunks over the cutoff.
+      manifest.config.digest = "sha256:new-oci-config"
+      let name = try digestName(for: manifest)
+      let registry = try Registry(host: name.host, namespace: name.namespace)
+      let cache = try await storage.chooseLocalLayerCache(name, manifest, registry)
+      XCTAssertNil(cache)
+    }
+  }
+
   func testStandaloneLayerCacheIgnoresStackedCachedImages() async throws {
     try await withTemporaryTartHome {
       var targetManifest = try flatManifest()

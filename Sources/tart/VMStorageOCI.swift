@@ -696,12 +696,29 @@ class VMStorageOCI: PrunableStorage {
   }
 
   func chooseLocalLayerCache(_ name: RemoteName, _ manifest: OCIManifest, _ registry: Registry) async throws -> LocalLayerCache? {
-    // Establish a closure that will calculate how much bytes
-    // we'll deduplicate if we re-use the given manifest
-    let target = Swift.Set(manifest.layers)
+    // DiskV2.pull fetches each target chunk separately. One cached chunk can
+    // cover several target offsets, so sum their compressed sizes by digest.
+    var targetChunks = [String: (contentDigest: String?, bytes: UInt64)]()
+    for chunk in manifest.layers where chunk.mediaType == diskV2MediaType {
+      targetChunks[chunk.digest, default: (chunk.uncompressedContentDigest(), 0)].bytes += UInt64(chunk.size)
+    }
 
-    let calculateDeduplicatedBytes = { (manifest: OCIManifest) -> UInt64 in
-      target.intersection(manifest.layers).map({ UInt64($0.size) }).reduce(0, +)
+    func calculateDeduplicatedBytes(_ candidate: OCIManifest) -> UInt64 {
+      var counted = Swift.Set<String>()
+      counted.reserveCapacity(min(targetChunks.count, candidate.layers.count))
+      var bytes: UInt64 = 0
+      for chunk in candidate.layers where chunk.mediaType == diskV2MediaType {
+        guard let match = targetChunks[chunk.digest],
+              match.contentDigest == chunk.uncompressedContentDigest(),
+              counted.insert(chunk.digest).inserted else {
+          continue
+        }
+        bytes += match.bytes
+        if counted.count == targetChunks.count {
+          break
+        }
+      }
+      return bytes
     }
 
     // Load OCI VM images and their manifests (if present)
