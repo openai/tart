@@ -28,6 +28,10 @@ struct Create: AsyncParsableCommand {
   func validate() throws {
     try validateLocalName(name)
 
+    if linux && fromIPSW != nil {
+      throw ValidationError("--linux and --from-ipsw are mutually exclusive")
+    }
+
     if fromIPSW == nil && !linux {
       throw ValidationError("Please specify either a --from-ipsw or --linux option!")
     }
