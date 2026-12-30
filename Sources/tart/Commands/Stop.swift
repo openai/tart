@@ -25,7 +25,11 @@ struct Stop: AsyncParsableCommand {
   }
 
   func stopSuspended(_ vmDir: VMDirectory) throws {
-    try? FileManager.default.removeItem(at: vmDir.stateURL)
+    do {
+      try FileManager.default.removeItem(at: vmDir.stateURL)
+    } catch where error.isFileNotFound() {
+      // The state file disappeared after we checked the VM's state.
+    }
   }
 
   func stopRunning(_ vmDir: VMDirectory) async throws {
