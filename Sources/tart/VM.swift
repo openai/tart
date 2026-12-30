@@ -381,10 +381,10 @@ class VM: NSObject, VZVirtualMachineDelegate, ObservableObject {
     )
 
     // Networking
-    configuration.networkDevices = network.attachments().map {
+    configuration.networkDevices = network.attachments().enumerated().map { index, attachment in
       let vio = VZVirtioNetworkDeviceConfiguration()
-      vio.attachment = $0
-      vio.macAddress = vmConfig.macAddress
+      vio.attachment = attachment
+      vio.macAddress = networkMACAddress(vmConfig.macAddress, index: index)
       return vio
     }
 
@@ -495,4 +495,13 @@ class VM: NSObject, VZVirtualMachineDelegate, ObservableObject {
     print("virtual machine's network attachment \(networkDevice) has been disconnected with error: \(error)")
     sema.signal()
   }
+}
+
+func networkMACAddress(_ base: VZMACAddress, index: Int) -> VZMACAddress {
+  let bytes = base.string.split(separator: ":").map { UInt8($0, radix: 16)! }
+  let suffix = (Int(bytes[3]) << 16) | (Int(bytes[4]) << 8) | Int(bytes[5])
+  let nextSuffix = (suffix + index) & 0xFFFFFF
+  let value = String(format: "%02X:%02X:%02X:%02X:%02X:%02X", bytes[0], bytes[1], bytes[2],
+                     (nextSuffix >> 16) & 0xFF, (nextSuffix >> 8) & 0xFF, nextSuffix & 0xFF)
+  return VZMACAddress(string: value)!
 }

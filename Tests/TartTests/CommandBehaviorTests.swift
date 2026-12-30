@@ -207,6 +207,21 @@ final class CommandBehaviorTests: XCTestCase {
   }
 
 
+  func testRunRejectsSerialWithSerialPath() {
+    XCTAssertThrowsError(try Run.parse(["vm", "--serial", "--serial-path", "/dev/null"])) { error in
+      XCTAssertEqual(Run.message(for: error), "--serial and --serial-path are mutually exclusive")
+    }
+  }
+
+  func testNetworkMACAddressesDifferAndRemainStable() {
+    let base = VZMACAddress(string: "02:00:00:00:00:10")!
+
+    XCTAssertEqual(networkMACAddress(base, index: 0).string, base.string)
+    XCTAssertEqual(networkMACAddress(base, index: 1).string, "02:00:00:00:00:11")
+    XCTAssertNotEqual(networkMACAddress(base, index: 0).string, networkMACAddress(base, index: 1).string)
+    XCTAssertEqual(networkMACAddress(base, index: 1).string, networkMACAddress(base, index: 1).string)
+  }
+
   func testNoUSBAccessoriesDoesNotEnableSuspendable() throws {
     try withTemporaryTartHome {
       let vmDir = try VMStorageLocal().create("no-usb-accessories")
