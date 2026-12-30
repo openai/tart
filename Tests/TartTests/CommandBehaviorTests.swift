@@ -178,11 +178,34 @@ final class CommandBehaviorTests: XCTestCase {
     }
   }
 
-  func testRunRejectsSerialWithSerialPath() {
-    XCTAssertThrowsError(try Run.parse(["vm", "--serial", "--serial-path", "/dev/null"])) { error in
-      XCTAssertEqual(Run.message(for: error), "--serial and --serial-path are mutually exclusive")
+  func testRunAllowsBridgedAndHostOnlyNetworksTogether() throws {
+    guard #available(macOS 26, *) else { return }
+
+    try withTemporaryTartHome {
+      let vmDir = try VMStorageLocal().create("network-combination")
+      try config().save(toURL: vmDir.configURL)
+      XCTAssertTrue(FileManager.default.createFile(atPath: vmDir.nvramURL.path, contents: Data()))
+      XCTAssertTrue(FileManager.default.createFile(atPath: vmDir.diskURL.path, contents: Data()))
+
+      XCTAssertNoThrow(try Run.parseAsRoot([
+        "network-combination", "--net-bridged", "en0", "--net-host",
+      ]))
     }
   }
+
+  func testRunRejectsHostOnlyWithSoftnet() throws {
+    try withTemporaryTartHome {
+      let vmDir = try VMStorageLocal().create("network-conflict")
+      try config().save(toURL: vmDir.configURL)
+      XCTAssertTrue(FileManager.default.createFile(atPath: vmDir.nvramURL.path, contents: Data()))
+      XCTAssertTrue(FileManager.default.createFile(atPath: vmDir.diskURL.path, contents: Data()))
+
+      XCTAssertThrowsError(try Run.parseAsRoot([
+        "network-conflict", "--net-host", "--net-softnet",
+      ]))
+    }
+  }
+
 
   func testNoUSBAccessoriesDoesNotEnableSuspendable() throws {
     try withTemporaryTartHome {

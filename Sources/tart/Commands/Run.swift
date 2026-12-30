@@ -373,8 +373,8 @@ struct Run: AsyncParsableCommand {
     if netHost { netFlags += 1 }
     if netFd != nil { netFlags += 1 }
 
-    if netFlags > 1 {
-      throw ValidationError("--net-bridged, --net-softnet, --net-host and --net-fd are mutually exclusive")
+    if netFlags > 1, !(netHost && netBridged.count > 0 && netSoftnet == false && netFd == nil) {
+      throw ValidationError("--net-bridged, --net-softnet and --net-fd cannot be combined with other network options")
     }
 
     if graphics && noGraphics {
@@ -777,12 +777,14 @@ struct Run: AsyncParsableCommand {
       return try Softnet(vmMACAddress: config.macAddress.string, extraArguments: softnetExtraArguments, controlFD: netSoftnetControlFd)
     }
 
+    var networks: [Network] = []
+
     if netHost {
       guard #available(macOS 26, *) else {
         throw ValidationError("--net-host requires macOS 26 (Tahoe) or newer")
       }
 
-      return try NetworkHost()
+      networks.append(try NetworkHost())
     }
 
     if netBridged.count > 0 {
@@ -797,7 +799,14 @@ struct Run: AsyncParsableCommand {
         return interface!
       }
 
-      return NetworkBridged(interfaces: try netBridged.map { try findBridgedInterface($0) })
+      networks.append(NetworkBridged(interfaces: try netBridged.map { try findBridgedInterface($0) }))
+    }
+
+    if networks.count == 1 {
+      return networks[0]
+    }
+    if networks.count > 1 {
+      return NetworkCombined(networks)
     }
 
     if let netFd = netFd {
