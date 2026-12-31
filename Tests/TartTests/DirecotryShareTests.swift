@@ -87,4 +87,20 @@ final class DirectoryShareTests: XCTestCase {
     XCTAssertEqual(httpArchiveWithName.name, "somename")
     XCTAssertEqual(httpArchiveWithName.path, URL(string: "http://example.com/archive.tar.gz")!)
   }
+
+  func testIPv6URL() throws {
+    let url = URL(string: "https://[2001:db8::1]:8443/archive.tar.gz")!
+
+    for (parseFrom, name, readOnly) in [
+      ("\(url)", nil, false),
+      ("\(url):ro", nil, true),
+      ("somename:\(url)", "somename", false),
+      ("somename:\(url):ro", "somename", true),
+    ] {
+      let share = try DirectoryShare(parseFrom: parseFrom)
+      XCTAssertEqual(share.name, name, parseFrom)
+      XCTAssertEqual(share.path, url, parseFrom)
+      XCTAssertEqual(share.readOnly, readOnly, parseFrom)
+    }
+  }
 }
