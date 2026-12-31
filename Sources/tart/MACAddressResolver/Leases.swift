@@ -93,11 +93,10 @@ class Leases {
           continue
         }
 
-        let splits = lineWithoutTabs.split(separator: "=", maxSplits: 1)
-        if splits.count != 2 {
-          throw LeasesError.UnexpectedFormat(message: "key-value pair with only a key", line: lineNumber)
-        }
-        let (key, value) = (String(splits[0]), String(splits[1]))
+        // A property can lack a value, for example "name" when a VM sends an empty
+        // host name. PLCache_read() accepts that too, both with and without "=".
+        let splits = lineWithoutTabs.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+        let (key, value) = (String(splits[0]), splits.count == 2 ? String(splits[1]) : "")
 
         currentRawLease[key] = value
 
