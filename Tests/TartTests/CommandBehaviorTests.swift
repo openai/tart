@@ -178,10 +178,48 @@ final class CommandBehaviorTests: XCTestCase {
     }
   }
 
+  func testRunAllowsBridgedAndHostOnlyNetworksTogether() throws {
+    guard #available(macOS 26, *) else { return }
+
+    try withTemporaryTartHome {
+      let vmDir = try VMStorageLocal().create("network-combination")
+      try config().save(toURL: vmDir.configURL)
+      XCTAssertTrue(FileManager.default.createFile(atPath: vmDir.nvramURL.path, contents: Data()))
+      XCTAssertTrue(FileManager.default.createFile(atPath: vmDir.diskURL.path, contents: Data()))
+
+      XCTAssertNoThrow(try Run.parseAsRoot([
+        "network-combination", "--net-bridged", "en0", "--net-host",
+      ]))
+    }
+  }
+
+  func testRunRejectsHostOnlyWithSoftnet() throws {
+    try withTemporaryTartHome {
+      let vmDir = try VMStorageLocal().create("network-conflict")
+      try config().save(toURL: vmDir.configURL)
+      XCTAssertTrue(FileManager.default.createFile(atPath: vmDir.nvramURL.path, contents: Data()))
+      XCTAssertTrue(FileManager.default.createFile(atPath: vmDir.diskURL.path, contents: Data()))
+
+      XCTAssertThrowsError(try Run.parseAsRoot([
+        "network-conflict", "--net-host", "--net-softnet",
+      ]))
+    }
+  }
+
+
   func testRunRejectsSerialWithSerialPath() {
     XCTAssertThrowsError(try Run.parse(["vm", "--serial", "--serial-path", "/dev/null"])) { error in
       XCTAssertEqual(Run.message(for: error), "--serial and --serial-path are mutually exclusive")
     }
+  }
+
+  func testNetworkMACAddressesDifferAndRemainStable() {
+    let base = VZMACAddress(string: "02:00:00:00:00:10")!
+
+    XCTAssertEqual(networkMACAddress(base, index: 0).string, base.string)
+    XCTAssertEqual(networkMACAddress(base, index: 1).string, "02:00:00:00:00:11")
+    XCTAssertNotEqual(networkMACAddress(base, index: 0).string, networkMACAddress(base, index: 1).string)
+    XCTAssertEqual(networkMACAddress(base, index: 1).string, networkMACAddress(base, index: 1).string)
   }
 
   func testNoUSBAccessoriesDoesNotEnableSuspendable() throws {
