@@ -1187,14 +1187,15 @@ struct AdditionalDisk {
   }
 
   static func parseOptions(_ parseFrom: String) -> (String, Bool, String, String) {
-    var arguments = parseFrom.split(separator: ":")
+    // Keep empty components: they are part of the path in "nbd://[::1]:10809"
+    var arguments = parseFrom.trimmingCharacters(in: [":"]).split(separator: ":", omittingEmptySubsequences: false)
 
     let options = DiskOptions(String(arguments.last ?? ""))
     if options.foundAtLeastOneOption {
       arguments.removeLast()
     }
 
-    return (arguments.joined(separator: ":"), options.readOnly, options.syncModeRaw, options.cachingModeRaw)
+    return (arguments.joined(separator: ":").trimmingCharacters(in: [":"]), options.readOnly, options.syncModeRaw, options.cachingModeRaw)
   }
 }
 
@@ -1336,7 +1337,8 @@ struct DirectoryShare {
   }
 
   static func parseOptions(_ parseFrom: String) -> (Bool, String, String) {
-    var arguments = parseFrom.split(separator: ":")
+    // Keep empty components: they are part of the path in "https://[::1]/archive.tar.gz"
+    var arguments = parseFrom.trimmingCharacters(in: [":"]).split(separator: ":", omittingEmptySubsequences: false)
     let options = arguments.last?.split(separator: ",") ?? []
 
     var readOnly: Bool = false
@@ -1361,7 +1363,7 @@ struct DirectoryShare {
       arguments.removeLast()
     }
 
-    return (readOnly, mountTag, arguments.joined(separator: ":"))
+    return (readOnly, mountTag, arguments.joined(separator: ":").trimmingCharacters(in: [":"]))
   }
 
   func createConfiguration(retaining locks: inout [FileLock]) throws -> VZSharedDirectory {
