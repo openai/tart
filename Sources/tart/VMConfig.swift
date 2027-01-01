@@ -33,6 +33,9 @@ enum CodingKeys: String, CodingKey {
 
   // Linux-specific keys
   case machineIdentifier
+
+  // SSH
+  case sshUser
 }
 
 struct VMDisplayConfig: Codable, Equatable {
@@ -73,6 +76,7 @@ struct VMConfig: Codable {
   var display: VMDisplayConfig = VMDisplayConfig()
   var displayRefit: Bool?
   var diskFormat: DiskImageFormat = .raw
+  var sshUser: String?
 
   init(
     platform: Platform,
@@ -147,6 +151,7 @@ struct VMConfig: Codable {
     displayRefit = try container.decodeIfPresent(Bool.self, forKey: .displayRefit)
     let diskFormatString = try container.decodeIfPresent(String.self, forKey: .diskFormat) ?? "raw"
     diskFormat = DiskImageFormat(rawValue: diskFormatString) ?? .raw
+    sshUser = try container.decodeIfPresent(String.self, forKey: .sshUser)
   }
 
   func encode(to encoder: Encoder) throws {
@@ -166,6 +171,9 @@ struct VMConfig: Codable {
       try container.encode(displayRefit, forKey: .displayRefit)
     }
     try container.encode(diskFormat.rawValue, forKey: .diskFormat)
+    if let sshUser {
+      try container.encode(sshUser, forKey: .sshUser)
+    }
   }
 
   mutating func setCPU(cpuCount: Int) throws {

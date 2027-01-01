@@ -518,7 +518,17 @@ struct Run: AsyncParsableCommand {
     // Parse guest provisioning options
     #if arch(arm64) && compiler(>=6.4)
       let provisioning = try provisioningOpts.map { try GuestProvisioningOptions($0) }
+
+      // Provisioning only happens on first boot, so remember the username for
+      // the SSH config we generate on every subsequent start as well.
+      if let username = provisioning?.username, provisioning?.enablesRemoteLogin == true {
+        var config = try VMConfig(fromURL: vmDir.configURL)
+        config.sshUser = username
+        try config.save(toURL: vmDir.configURL)
+      }
     #endif
+
+    try SSHConfig.update()
 
     // Keep these values alive while the VM runs. Some additional disks own a
     // lock that protects their temporary backing files from Config.gc().
