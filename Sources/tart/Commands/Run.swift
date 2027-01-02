@@ -518,7 +518,27 @@ struct Run: AsyncParsableCommand {
     // Parse guest provisioning options
     #if arch(arm64) && compiler(>=6.4)
       let provisioning = try provisioningOpts.map { try GuestProvisioningOptions($0) }
+
+      // Provisioning only happens on first boot, so remember the username for
+      // the SSH config we generate on every subsequent start as well.
+      if let username = provisioning?.username, provisioning?.enablesRemoteLogin == true {
+        // Validate before persisting: a failed first-boot provision must not
+        // leave a username that a corrected retry cannot overwrite.
+        if #available(macOS 27, *) {
+          _ = try provisioning?.toVZMacGuestProvisioningOptions()
+        }
+
+        var config = try VMConfig(fromURL: vmDir.configURL)
+        // Provisioning cannot change the guest account after first boot, so
+        // keep the first recorded username.
+        if config.sshUser == nil {
+          config.sshUser = username
+          try config.save(toURL: vmDir.configURL)
+        }
+      }
     #endif
+
+    try SSHConfig.update()
 
     // Keep these values alive while the VM runs. Some additional disks own a
     // lock that protects their temporary backing files from Config.gc().

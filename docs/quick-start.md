@@ -93,6 +93,27 @@ If the guest VM is running and configured to accept incoming SSH connections you
 ssh admin@$(tart ip tahoe-base)
 ```
 
+### SSH config
+
+For VMs provisioned with `--provisioning-opts username=...,enablesRemoteLogin=true`, Tart writes a
+`~/.tart/ssh.config` snippet on every `tart run`. Add the following line near the top of your
+`~/.ssh/config`, before other `Host` stanzas (OpenSSH keeps the first value it obtains for each
+option, so an earlier matching stanza would shadow the generated per-VM settings):
+
+```
+Include ~/.tart/ssh.config
+```
+
+If you set `TART_HOME`, the snippet is written to `$TART_HOME/ssh.config` instead; include that
+path (the generated file's header shows the exact line to add).
+
+After that you can connect with just `ssh tart-tahoe-base`. VM names containing characters that are
+not valid in an SSH host alias (such as spaces) have those characters replaced with `-` in the
+alias, e.g. a VM named `my vm` is reachable as `ssh tart-my-vm`. The VM's IP is resolved on each connection,
+so the alias keeps working after a reboot. The generated `ProxyCommand` uses the absolute path of the
+currently running `tart` binary and works with the default (DHCP) IP resolver; VMs on bridged networking
+need a custom proxy command.
+
 !!! tip "Running scripts inside Tart virtual machines"
     We recommend using [Cirrus CLI](integrations/cirrus-cli.md) to run scripts and/or retrieve artifacts
     from within Tart virtual machines. Alternatively, you can use plain ssh connection and `tart ip` command:

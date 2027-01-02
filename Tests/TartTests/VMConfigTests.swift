@@ -29,6 +29,20 @@ final class VMConfigTests: XCTestCase {
     }
   }
 
+  func testSSHUserSerialization() throws {
+    var config = VMConfig(platform: Linux(), cpuCountMin: 2, memorySizeMin: 1024 * 1024 * 1024)
+    XCTAssertNil(config.sshUser)
+
+    config.sshUser = "admin"
+    let decoded = try VMConfig(fromJSON: try config.toJSON())
+    XCTAssertEqual(decoded.sshUser, "admin")
+
+    var JSONObject = try XCTUnwrap(JSONSerialization.jsonObject(with: try config.toJSON()) as? [String: Any])
+    JSONObject.removeValue(forKey: "sshUser")
+    let legacyConfig = try VMConfig(fromJSON: try JSONSerialization.data(withJSONObject: JSONObject))
+    XCTAssertNil(legacyConfig.sshUser)
+  }
+
   func testLinuxMachineIdentifierSerialization() throws {
     let originalIdentifier = VZGenericMachineIdentifier()
     let originalConfig = VMConfig(
