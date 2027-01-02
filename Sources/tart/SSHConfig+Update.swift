@@ -15,7 +15,12 @@ extension SSHConfig {
 
     let sshConfigURL = config.tartHomeDir.appendingPathComponent("ssh.config")
     let tartPath = Bundle.main.executablePath ?? CommandLine.arguments[0]
-    let contents = render(entries: entries, tartPath: tartPath, configPath: sshConfigURL.path)
+    let contents = render(
+      entries: entries,
+      tartPath: tartPath,
+      configPath: sshConfigURL.path,
+      tartHome: ProcessInfo.processInfo.environment["TART_HOME"]
+    )
     try contents.write(to: sshConfigURL, atomically: true, encoding: .utf8)
   }
 }

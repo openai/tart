@@ -522,6 +522,12 @@ struct Run: AsyncParsableCommand {
       // Provisioning only happens on first boot, so remember the username for
       // the SSH config we generate on every subsequent start as well.
       if let username = provisioning?.username, provisioning?.enablesRemoteLogin == true {
+        // Validate before persisting: a failed first-boot provision must not
+        // leave a username that a corrected retry cannot overwrite.
+        if #available(macOS 27, *) {
+          _ = try provisioning?.toVZMacGuestProvisioningOptions()
+        }
+
         var config = try VMConfig(fromURL: vmDir.configURL)
         // Provisioning cannot change the guest account after first boot, so
         // keep the first recorded username.

@@ -28,6 +28,29 @@ final class SSHConfigTests: XCTestCase {
     XCTAssertTrue(config.contains("ip 'my vm'"))
   }
 
+  func testDisambiguatesAliasesThatSanitizeToTheSameName() {
+    let config = SSHConfig.render(
+      entries: [("my vm", "admin"), ("my-vm", "other")],
+      tartPath: "/usr/local/bin/tart"
+    )
+
+    let aliases = config.split(separator: "\n").filter { $0.hasPrefix("Host ") }
+    XCTAssertEqual(aliases.count, 2)
+    XCTAssertEqual(Set(aliases).count, 2)
+    XCTAssertTrue(config.contains("ip 'my vm'"))
+    XCTAssertTrue(config.contains("ip 'my-vm'"))
+  }
+
+  func testCarriesCustomTartHomeIntoProxyCommand() {
+    let config = SSHConfig.render(
+      entries: [("my-vm", "admin")],
+      tartPath: "/usr/local/bin/tart",
+      tartHome: "/tmp/my tart"
+    )
+
+    XCTAssertTrue(config.contains("ProxyCommand exec /usr/bin/env TART_HOME='/tmp/my tart' /usr/bin/nc"))
+  }
+
   func testNoEntriesProducesOnlyHeader() {
     let config = SSHConfig.render(entries: [], tartPath: "/usr/local/bin/tart")
 
