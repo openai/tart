@@ -21,6 +21,13 @@ final class SSHConfigTests: XCTestCase {
     XCTAssertTrue(config.contains("ip 'vm'\\''s'"))
   }
 
+  func testSanitizesNamesThatAreNotValidHostAliases() {
+    let config = SSHConfig.render(entries: [("my vm", "admin")], tartPath: "/usr/local/bin/tart")
+
+    XCTAssertTrue(config.contains("Host tart-my-vm"))
+    XCTAssertTrue(config.contains("ip 'my vm'"))
+  }
+
   func testNoEntriesProducesOnlyHeader() {
     let config = SSHConfig.render(entries: [], tartPath: "/usr/local/bin/tart")
 

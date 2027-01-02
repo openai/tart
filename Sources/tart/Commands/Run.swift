@@ -523,8 +523,12 @@ struct Run: AsyncParsableCommand {
       // the SSH config we generate on every subsequent start as well.
       if let username = provisioning?.username, provisioning?.enablesRemoteLogin == true {
         var config = try VMConfig(fromURL: vmDir.configURL)
-        config.sshUser = username
-        try config.save(toURL: vmDir.configURL)
+        // Provisioning cannot change the guest account after first boot, so
+        // keep the first recorded username.
+        if config.sshUser == nil {
+          config.sshUser = username
+          try config.save(toURL: vmDir.configURL)
+        }
       }
     #endif
 
