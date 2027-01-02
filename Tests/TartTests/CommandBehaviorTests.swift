@@ -90,6 +90,72 @@ final class CommandBehaviorTests: XCTestCase {
     }
   }
 
+  func testInventoryMatchesFullJSONWithoutProbingDisks() async throws {
+    try await withTemporaryTartHome {
+      let markerURL = try temporaryDirectory().appendingPathComponent("diskutil-called")
+      let previousPath = try installUnavailableDiskutil(beforeFailure: "/usr/bin/touch \"\(markerURL.path)\"")
+      defer { restoreEnvironment("PATH", to: previousPath) }
+
+      for name in ["b-stopped", "a-suspended"] {
+        let remoteName = try RemoteName("example.com/org/\(name):latest")
+        for vmDir in [try VMStorageLocal().create(name), try VMStorageOCI().create(remoteName)] {
+          var vmConfig = config()
+          vmConfig.diskFormat = .asif
+          try vmConfig.save(toURL: vmDir.configURL)
+          XCTAssertTrue(FileManager.default.createFile(atPath: vmDir.nvramURL.path, contents: Data()))
+          XCTAssertTrue(FileManager.default.createFile(atPath: vmDir.diskURL.path, contents: Data()))
+          if name == "a-suspended" {
+            XCTAssertTrue(FileManager.default.createFile(atPath: vmDir.stateURL.path, contents: Data()))
+          }
+        }
+      }
+
+      for sourceArguments in [[], ["--source", "local"], ["--source", "oci"]] {
+        let arguments = sourceArguments + ["--format", "json"]
+        let full = try await commandOutput(List.self, arguments)
+        let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(full.utf8)) as? [[String: Any]])
+        XCTAssertEqual(rows.count, sourceArguments.isEmpty ? 4 : 2)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: markerURL.path))
+        try FileManager.default.removeItem(at: markerURL)
+
+        let inventory = try await commandOutput(List.self, arguments + ["--inventory"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: markerURL.path))
+        let entries = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(inventory.utf8)) as? [[String: Any]])
+        let fields = ["Source", "Name", "Running", "State"]
+        let expected = rows.map { row in row.filter { fields.contains($0.key) } }
+        XCTAssertEqual(entries as NSArray, expected as NSArray)
+      }
+    }
+  }
+
+  func testInventorySkipsDeletedVMsAndPreservesPermissionErrors() throws {
+    let vmDir = try VMDirectory(baseURL: temporaryDirectory())
+    let config = vmDir.configURL
+    XCTAssertTrue(FileManager.default.createFile(atPath: config.path, contents: Data()))
+
+    func entry() throws -> VMInventoryEntry? {
+      try VMInventoryEntry(source: "local", name: "test", vmDir: vmDir)
+    }
+
+    XCTAssertNotNil(try entry())
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: vmDir.baseURL.path)
+    defer {
+      try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: vmDir.baseURL.path)
+    }
+    XCTAssertThrowsError(try entry()) { error in
+      XCTAssertEqual((error as NSError).domain, NSCocoaErrorDomain)
+      XCTAssertEqual((error as NSError).code, NSFileReadNoPermissionError)
+    }
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: vmDir.baseURL.path)
+    try FileManager.default.removeItem(at: config)
+    XCTAssertNil(try entry())
+  }
+
+  func testInventoryRequiresJSONAndRejectsQuiet() {
+    XCTAssertThrowsError(try List.parseAsRoot(["--inventory"]))
+    XCTAssertThrowsError(try List.parseAsRoot(["--inventory", "--format", "json", "--quiet"]))
+  }
+
   func testListSkipsLocalVMsDeletedDuringMetadataLookup() async throws {
     try await assertListSurvivesDeletion(sourceArguments: ["--source", "local"])
   }

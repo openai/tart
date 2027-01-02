@@ -12,6 +12,27 @@ fileprivate struct VMInfo: Encodable {
   let State: String
 }
 
+struct VMInventoryEntry: Encodable {
+  let Source: String
+  let Name: String
+  let Running: Bool
+  let State: String
+
+  init?(source: String, name: String, vmDir: VMDirectory) throws {
+    let state = try vmDir.state()
+    // running() treats a failed config lock as stopped, even after a concurrent deletion.
+    do {
+      _ = try FileManager.default.attributesOfItem(atPath: vmDir.configURL.path)
+    } catch where error.isFileNotFound() {
+      return nil
+    }
+    Source = source
+    Name = name
+    Running = state == .Running
+    State = state.rawValue
+  }
+}
+
 struct List: AsyncParsableCommand {
   static var configuration = CommandConfiguration(abstract: "List created VMs")
 
@@ -24,7 +45,14 @@ struct List: AsyncParsableCommand {
   @Flag(name: [.short, .long], help: ArgumentHelp("Only display VM names and skip disk size lookups."))
   var quiet: Bool = false
 
+  @Flag(help: "Only include Source, Name, Running and State in JSON, skipping disk size lookups.")
+  var inventory: Bool = false
+
   func validate() throws {
+    if inventory && (format != .json || quiet) {
+      throw ValidationError("--inventory requires --format json and cannot be combined with --quiet")
+    }
+
     guard let source = source else {
       return
     }
@@ -35,6 +63,25 @@ struct List: AsyncParsableCommand {
   }
 
   func run() async throws {
+    if inventory {
+      var entries: [VMInventoryEntry] = []
+
+      if source == nil || source == "local" {
+        entries += try VMStorageLocal().list().compactMap { name, vmDir in
+          try VMInventoryEntry(source: "local", name: name, vmDir: vmDir)
+        }.sorted { $0.Name < $1.Name }
+      }
+
+      if source == nil || source == "oci" {
+        entries += try VMStorageOCI().list().compactMap { name, vmDir, _ in
+          try VMInventoryEntry(source: "OCI", name: name, vmDir: vmDir)
+        }.sorted { $0.Name < $1.Name }
+      }
+
+      print(format.renderList(entries))
+      return
+    }
+
     if quiet {
       // Names come straight from storage enumeration: probing each VM's disk
       // ("diskutil image info" for ASIF disks) is slow and only needed for the full listing.
